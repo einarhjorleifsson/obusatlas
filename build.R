@@ -46,6 +46,25 @@
 # hauls the catch maps average (a valid haul with no rate, of which there is
 # about one, left out as there), and a record with no number counts as caught.
 #
+# Three more measures, each by the same three steps, so each survey counts once:
+# - the catch where caught: numbers per hour over the hauls that caught the
+#   taxon alone, so that a taxon caught rarely in large numbers is told from one
+#   caught often in small;
+# - the mean length (cm), from obus's HL_length: in each year, season and
+#   survey, the mean length of the catch per hour, at the midpoints of the
+#   length classes; then the mean of those over years and seasons, and over
+#   surveys. A taxon keeps the length type it is mostly measured in (records
+#   with no type kept), the rest left out. A haul whose lengths cannot be raised
+#   (no sub-sampling factor, no duration) is left out. Each taxon's classes are
+#   its own: the sevenths of its cell means over the whole year;
+# - the change in numbers per hour, the later half of the years against the
+#   earlier, by survey: a survey enters a cell only where it fished it in at
+#   least MIN_YEARS years of each half, so that a change is never one survey
+#   against another; the cell's change is the mean over those surveys of the
+#   later half against the mean of the earlier.
+# Where an invertebrate was looked for and not caught, each is absent, as in
+# numbers.
+#
 # Run from this folder:  Rscript build.R
 # Writes data/atlas.parquet, data/presence.parquet, data/fished.parquet,
 # data/species.parquet and data/meta.rds.
@@ -103,12 +122,24 @@ stopifnot(length(HALVES) == 2, setequal(unlist(HALVES), 1:4))
 # that caught a taxon that must carry its weight for the submission to enter
 # that taxon's weight map (per taxon, the catches weighed are all or none in
 # most submissions)
-MEASURES <- c(numbers = "n_totalnumber_hour", weight = "w_hour", occurrence = "present")
+MEASURES <- c(numbers = "n_totalnumber_hour", weight = "w_hour", occurrence = "present",
+              caught = "n_totalnumber_hour", length = "n_hour", change = "n_totalnumber_hour")
 WEIGHED <- 0.9
 # Occurrence's classes, the share of hauls that caught the taxon: finer where
 # most cells are, at the low end
 OCC_BREAKS <- c(0, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, Inf)
 OCC_CLASSES <- c("under 5%", "5-10%", "10-20%", "20-40%", "40-60%", "60-80%", "80-100%")
+# The mean length's classes, each taxon's own (LEN_BREAKS, below)
+LEN_CLASSES <- paste("length", 1:7)
+# The change: the years to SPLIT against those after; a survey compared where it
+# fished the cell in MIN_YEARS years of each half; classes by the ratio of the
+# later mean to the earlier, and where the taxon was caught in one half only
+SPLIT <- YEARS[1] + (YEARS[2] - YEARS[1] + 1) %/% 2 - 1
+MIN_YEARS <- 3
+CHANGE_BREAKS <- c(1 / 3, 2 / 3, 1.5, 3)
+CHANGE_CLASSES <- c("before only", "down 3x or more", "down 1.5-3x", "about the same", "up 1.5-3x",
+                    "up 3x or more", "after only")
+PERIOD <- paste0(YEARS[1], "-", YEARS[2])
 # The atlas's groups of species hard to tell apart (Heessen et al. 2015, Table
 # 5.1), each offered pooled beside its species: the species the table lists, the
 # records of their genus, and of the family where the atlas's account is the
@@ -175,7 +206,7 @@ hh <- dr_con("HH") |>
 season_map <- tibble(season = rep(names(HALVES), each = 2),
                      season_v = as.vector(rbind(names(HALVES), "All year")))
 years_v <- hh |> distinct(Year) |> collect() |> pull() |> sort()
-period_map <- tibble(Year = years_v, period = paste0(YEARS[1], "-", YEARS[2]))
+period_map <- tibble(Year = years_v, period = PERIOD)
 
 # Which hauls entered each map, species aside: the cells fished, by view
 haul_views <- hh |>
@@ -277,7 +308,23 @@ say("presence: %d rows", nrow(presence))
 # The averaged hauls, for dr_add_catch()
 hh_avg <- hh |> filter(averaged)
 
+# Each taxon's length type: the one most of its records with a type give; the
+# records of another type are left out of its mean length, those with none kept
+len_types <- dr_con("HL_length") |>
+  filter(Valid_Aphia %in% !!taxa$Valid_Aphia, !is.na(LengthType)) |>
+  semi_join(hh_avg, by = ".id") |>
+  count(Valid_Aphia, LengthType) |>
+  collect() |>
+  arrange(Valid_Aphia, desc(n), LengthType) |>
+  group_by(Valid_Aphia) |>
+  mutate(share = n / sum(n)) |>
+  ungroup()
+say("length types: %d taxa with one; %.2f%% of their typed rows of another type, left out",
+    n_distinct(len_types$Valid_Aphia), 100 * sum(len_types$n[duplicated(len_types$Valid_Aphia)]) / sum(len_types$n))
+len_types <- len_types |> distinct(Valid_Aphia, .keep_all = TRUE) |> select(Valid_Aphia, main_type = LengthType)
+
 atlas_chunk <- function(sp, invertebrates = FALSE, measure = "numbers") {
+  if (measure == "length") return(length_steps(taxa |> filter(Valid_Aphia %in% sp) |> select(Valid_Aphia, latin)))
   catch <- dr_add_catch(hh_avg, sp)
   # occurrence: caught or not, in the hauls with a rate
   catch <- if (measure == "occurrence") {
@@ -295,6 +342,7 @@ atlas_chunk <- function(sp, invertebrates = FALSE, measure = "numbers") {
   if (invertebrates) {
     catch <- semi_join(catch, reported, by = c("Valid_Aphia", SUBMISSION))
   }
+  if (measure == "change") return(change_steps(catch))
   atlas_steps(catch, invertebrates, measure)
 }
 
@@ -329,11 +377,15 @@ pooled_catch <- function(name, aphia, measure = "numbers") {
            rate = if_else(n_rate == n_members, rate_sum / !!k, NA_real_))
 }
 
-atlas_steps <- function(catch, invertebrates = FALSE, measure = "numbers") {
-  # Step 1: by cell, year, season and survey. obus's rules: a haul with no
-  # defined rate is left out; a haul that caught the species but gave no
-  # number is unknown, and where every catch in the group is, the mean is NA.
-  step1 <- catch |>
+# Step 1: by cell, year, season and survey. obus's rules: a haul with no
+# defined rate is left out; a haul that caught the species but gave no number
+# is unknown, and where every catch in the group is, the mean is NA. Where
+# caught: the mean over the hauls that caught it with a number, none where none
+# did; n_used, the hauls the mean is over.
+step1_of <- function(catch, caught_only = FALSE) {
+  m1 <- if (caught_only) quote(if_else(n_counted > 0, total / n_counted, NA_real_))
+        else quote(if_else(n_known > 0 & !uncounted, total / n_known, NA_real_))
+  catch |>
     group_by(latin, cell_lon, cell_lat, Year, season, unit) |>
     summarise(n_known   = sum(as.integer(!is.na(rate)), na.rm = TRUE),
               total     = sum(rate, na.rm = TRUE),
@@ -341,7 +393,12 @@ atlas_steps <- function(catch, invertebrates = FALSE, measure = "numbers") {
               n_counted = sum(as.integer(present & !is.na(rate)), na.rm = TRUE),
               .groups = "drop") |>
     mutate(uncounted = n_unknown > 0 & n_counted == 0,
-           m1 = if_else(n_known > 0 & !uncounted, total / n_known, NA_real_))
+           m1 = !!m1,
+           n_used = !!(if (caught_only) quote(n_counted) else quote(n_known)))
+}
+
+atlas_steps <- function(catch, invertebrates = FALSE, measure = "numbers") {
+  step1 <- step1_of(catch, caught_only = measure == "caught")
   # Step 2: by cell and survey, over the years and seasons of a view
   step2 <- step1 |>
     inner_join(season_map, by = "season", copy = TRUE) |>
@@ -350,7 +407,7 @@ atlas_steps <- function(catch, invertebrates = FALSE, measure = "numbers") {
     summarise(m2 = mean(m1, na.rm = TRUE),
               n_groups = sum(as.integer(!is.na(m1)), na.rm = TRUE),
               n_uncounted = sum(as.integer(uncounted), na.rm = TRUE),
-              n_known = sum(n_known, na.rm = TRUE),
+              n_known = sum(n_used, na.rm = TRUE),
               .groups = "drop")
   # Step 3: by cell, over surveys, each counting once
   step3 <- step2 |>
@@ -364,6 +421,68 @@ atlas_steps <- function(catch, invertebrates = FALSE, measure = "numbers") {
     # invertebrate's are kept, as where it was looked for
     filter(coalesce(cpue, 0) > 0 | n_uncounted > 0 | (!!invertebrates & !is.na(cpue))) |>
     mutate(measure = !!measure)
+  list(cells = collect(step3))
+}
+
+# The change: step 1 as in numbers; step 2 by survey within each half of the
+# years; a survey kept where it fished the cell in MIN_YEARS years of each half
+# (a year with a mean); step 3 each half's mean over the surveys kept
+change_steps <- function(catch) {
+  halves <- step1_of(catch) |>
+    filter(!is.na(m1)) |>
+    inner_join(season_map, by = "season", copy = TRUE) |>
+    mutate(half = if_else(Year <= !!SPLIT, "before", "after")) |>
+    group_by(latin, cell_lon, cell_lat, unit, season = season_v, half) |>
+    summarise(m2 = mean(m1, na.rm = TRUE), n_years = n_distinct(Year), n_known = sum(n_used, na.rm = TRUE),
+              .groups = "drop")
+  both <- halves |>
+    group_by(latin, cell_lon, cell_lat, unit, season) |>
+    summarise(b  = max(if_else(half == "before", m2, NA_real_), na.rm = TRUE),
+              f  = max(if_else(half == "after", m2, NA_real_), na.rm = TRUE),
+              yb = max(if_else(half == "before", n_years, 0), na.rm = TRUE),
+              yf = max(if_else(half == "after", n_years, 0), na.rm = TRUE),
+              n_known = sum(n_known, na.rm = TRUE),
+              .groups = "drop") |>
+    filter(yb >= !!MIN_YEARS, yf >= !!MIN_YEARS)
+  step3 <- both |>
+    group_by(latin, cell_lon, cell_lat, season) |>
+    summarise(before = mean(b, na.rm = TRUE), after = mean(f, na.rm = TRUE),
+              n_units = n(), n_hauls = sum(n_known, na.rm = TRUE), .groups = "drop") |>
+    filter(before > 0 | after > 0) |>
+    mutate(period = !!PERIOD, measure = "change", n_uncounted = 0,
+           cpue = if_else(before > 0, after / before, NA_real_))
+  list(cells = collect(step3))
+}
+
+# The mean length: each haul's catch per hour at each length (n_hour), at the
+# classes' midpoints, the haul left out where any of it is unknown; step 1 the
+# mean length of the group's catch per hour, steps 2 and 3 as in numbers. `map`
+# names each Valid_Aphia's taxon (its own, or a pooled group's)
+length_steps <- function(map) {
+  map <- left_join(map, len_types, by = "Valid_Aphia")
+  hauls <- dr_con("HL_length") |>
+    filter(Valid_Aphia %in% !!map$Valid_Aphia) |>
+    select(.id, Valid_Aphia, length_cm, accuracy, LengthType, n_hour) |>
+    inner_join(map, by = "Valid_Aphia", copy = TRUE) |>
+    filter(is.na(LengthType) | is.na(main_type) | LengthType == main_type) |>
+    group_by(.id, latin) |>
+    summarise(n_rows = n(),
+              n_ok = sum(as.integer(!is.na(n_hour) & !is.na(length_cm) & !is.na(accuracy)), na.rm = TRUE),
+              s_n  = sum(n_hour, na.rm = TRUE),
+              s_nl = sum(n_hour * (length_cm + accuracy / 2), na.rm = TRUE),
+              .groups = "drop") |>
+    filter(n_ok == n_rows, s_n > 0) |>
+    inner_join(hh_avg |> filter(rate_ok) |> select(.id, Year, season, unit, cell_lon, cell_lat), by = ".id")
+  step3 <- hauls |>
+    group_by(latin, cell_lon, cell_lat, Year, season, unit) |>
+    summarise(m1 = sum(s_nl, na.rm = TRUE) / sum(s_n, na.rm = TRUE), n_used = n(), .groups = "drop") |>
+    inner_join(season_map, by = "season", copy = TRUE) |>
+    inner_join(period_map, by = "Year", copy = TRUE) |>
+    group_by(latin, cell_lon, cell_lat, unit, season = season_v, period) |>
+    summarise(m2 = mean(m1, na.rm = TRUE), n_known = sum(n_used, na.rm = TRUE), .groups = "drop") |>
+    group_by(latin, cell_lon, cell_lat, season, period) |>
+    summarise(cpue = mean(m2, na.rm = TRUE), n_units = n(), n_hauls = sum(n_known, na.rm = TRUE), .groups = "drop") |>
+    mutate(measure = "length", n_uncounted = 0)
   list(cells = collect(step3))
 }
 
@@ -388,7 +507,10 @@ pooled <- bind_rows(lapply(POOLED, function(g) {
 }))
 for (measure in names(MEASURES)) for (g in unique(pooled$latin)) {
   aphia <- pooled$Valid_Aphia[pooled$latin == g]
-  res[[length(res) + 1]] <- atlas_steps(pooled_catch(g, aphia, measure), measure = measure)
+  res[[length(res) + 1]] <- switch(measure,
+    length = length_steps(tibble(Valid_Aphia = aphia, latin = g)),
+    change = change_steps(pooled_catch(g, aphia, measure)),
+    atlas_steps(pooled_catch(g, aphia, measure), measure = measure))
   say("%s, pooled %s (%d taxa): %d cells", measure, g, length(aphia), nrow(res[[length(res)]]$cells))
 }
 pooled_presence <- records |>
@@ -421,9 +543,31 @@ cells <- bind_rows(lapply(res, `[[`, "cells"))
 # counted" is, by weight, caught and not weighed. Occurrence has classes of
 # its own, and only zero is absent.
 inv_latin <- taxa$latin[taxa$group == "invertebrate"]
+# The mean length's classes: each taxon's sevenths of its cell means over the
+# whole year, to the centimetre (half or a tenth where they lie close),
+# strictly increasing; every view of the taxon on them
+len_breaks <- function(x) {
+  q <- unname(quantile(x, (1:6) / 7, type = 7))
+  u <- if (q[6] - q[1] >= 6) 1 else if (q[6] - q[1] >= 1.5) 0.5 else 0.1
+  b <- round(q / u) * u
+  for (k in 2:6) if (b[k] <= b[k - 1]) b[k] <- b[k - 1] + u
+  round(b, 1)
+}
+len_all <- filter(cells, measure == "length", season == "All year")
+LEN_BREAKS <- lapply(split(len_all$cpue, len_all$latin), len_breaks)
+cells$len_k <- NA_integer_
+for (l in names(LEN_BREAKS)) {
+  i <- which(cells$measure == "length" & cells$latin == l)
+  cells$len_k[i] <- findInterval(cells$cpue[i], LEN_BREAKS[[l]]) + 1L
+}
+cells <- mutate(cells, chg_k = case_when(measure != "change" ~ NA_integer_,
+                                         before == 0 ~ 7L, after == 0 ~ 1L,
+                                         .default = findInterval(after / before, CHANGE_BREAKS) + 2L))
 atlas <- cells |>
-  mutate(low = if_else(measure == "numbers", BREAKS[1], 0),
-         class = case_when(n_uncounted > 0 & (is.na(cpue) | cpue == 0) ~ "caught, not counted",
+  mutate(low = if_else(measure %in% c("numbers", "caught"), BREAKS[1], 0),
+         class = case_when(measure == "length" ~ LEN_CLASSES[len_k],
+                           measure == "change" ~ CHANGE_CLASSES[chg_k],
+                           n_uncounted > 0 & (is.na(cpue) | cpue == 0) ~ "caught, not counted",
                            is.na(cpue) ~ NA_character_,
                            (cpue < low | cpue == 0) & latin %in% inv_latin ~ "absent",
                            cpue < low | cpue == 0 ~ NA_character_,
@@ -431,8 +575,15 @@ atlas <- cells |>
                            cpue < BREAKS[1] ~ CLASSES[1],
                            .default = as.character(cut(cpue, c(BREAKS), labels = CLASSES, right = FALSE)))) |>
   filter(!is.na(class)) |>
-  mutate(class = factor(class, levels = c("absent", CLASSES, OCC_CLASSES, "caught, not counted"))) |>
-  select(latin, measure, season, period, cell_lon, cell_lat, cpue, class, n_hauls, n_units)
+  select(latin, measure, season, period, cell_lon, cell_lat, cpue, class, n_hauls, n_units, before, after)
+# Where an invertebrate was looked for and not caught: absent by every measure
+# that has no zeros of its own
+absent_inv <- filter(atlas, measure == "numbers", class == "absent", cpue == 0)
+atlas <- bind_rows(atlas, lapply(c("caught", "length", "change"), function(m) mutate(absent_inv, measure = m))) |>
+  mutate(class = factor(class, levels = c("absent", CLASSES, OCC_CLASSES, LEN_CLASSES, CHANGE_CLASSES,
+                                          "caught, not counted")))
+stopifnot(!anyNA(atlas$class),
+          !anyDuplicated(select(atlas, latin, measure, season, period, cell_lon, cell_lat)))
 
 arrow::write_parquet(atlas, file.path(out, "atlas.parquet"))
 arrow::write_parquet(presence, file.path(out, "presence.parquet"))
@@ -446,6 +597,8 @@ saveRDS(list(
   surveys = SURVEYS, valid = VALID, short = SHORT, cell = CELL, unit = UNIT, years = YEARS, halves = HALVES,
   breaks = BREAKS, classes = CLASSES, fish = FISH, invertebrate_chordates = INVERTEBRATE_CHORDATES,
   measures = MEASURES, weighed = WEIGHED, occ_breaks = OCC_BREAKS, occ_classes = OCC_CLASSES,
+  len_classes = LEN_CLASSES, len_breaks = LEN_BREAKS, len_types = len_types,
+  split = SPLIT, min_years = MIN_YEARS, change_breaks = CHANGE_BREAKS, change_classes = CHANGE_CLASSES,
   pooled = POOLED
 ), file.path(out, "meta.rds"))
 say("done: %d atlas cells, %d presence cells, in %.1f min", nrow(atlas), nrow(presence),

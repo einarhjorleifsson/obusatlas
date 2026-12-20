@@ -53,13 +53,17 @@ json(list(
 ), file.path(ad, "cells.json"))
 
 # By taxon: the means by view and measure, the mean null where caught with no
-# mean ("caught, not counted", a mean of 0 or none); for occurrence, each
-# mean's class, as an index into OCC (map.R), so that its colour is the served
-# map's whatever the rounding of the mean
+# mean ("caught, not counted", a mean of 0 or none); for a measure with classes
+# of its own, each mean's class, as an index into its set (map.R's CLASS_SETS),
+# so that its colour is the served map's whatever the rounding of the mean, null
+# where absent or not counted; for the change, its two means
 means <- DBI::dbGetQuery(con, "
   SELECT a.latin, a.view, a.measure, c.i, CASE WHEN a.class = 'caught, not counted' THEN NULL ELSE a.cpue END AS c,
-         a.n_hauls AS h, a.n_units AS u, a.class AS k
-  FROM atlas a JOIN cell_index c USING (cell_lon, cell_lat) ORDER BY latin, view, measure, i")
+         a.n_hauls AS h, a.n_units AS u, a.class AS k, hv.before AS b, hv.after AS f
+  FROM atlas a JOIN cell_index c USING (cell_lon, cell_lat)
+    LEFT JOIN halves hv ON a.measure = 'change' AND hv.latin = a.latin AND hv.view = a.view
+                       AND hv.cell_lon = a.cell_lon AND hv.cell_lat = a.cell_lat
+  ORDER BY latin, view, measure, i")
 stopifnot(all(is.na(means$c) | means$c >= 0))
 present <- DBI::dbGetQuery(con, "
   SELECT p.latin, p.view, c.i, p.n_present AS n
@@ -82,7 +86,8 @@ for (k in seq_along(taxa$latin)) {
       if (is.null(a) || !any(a$view == v & a$measure == ms)) next
       av <- a[a$view == v & a$measure == ms, ]
       x[[ms]] <- list(i = av$i, c = av$c, h = av$h, u = av$u)
-      if (ms == "occurrence") x[[ms]]$k <- match(av$k, OCC_CLASSES) - 1L
+      if (ms %in% names(CLASS_SETS)) x[[ms]]$k <- match(av$k, CLASS_SETS[[ms]]) - 1L
+      if (ms == "change") x[[ms]][c("b", "f")] <- list(av$b, av$f)
     }
     if (length(x)) x else NULL
   })

@@ -1,19 +1,41 @@
 // page.js — the atlas page's own script, run by ogis once its layers are added
-// (og_script() in map.R, which puts SECTIONS and TOPS in front of it).
+// (og_script() in map.R, which puts SECTIONS, TOPS, HAS, BANDS and the rest in
+// front of it).
+
+// Asking for the tiles again ---------------------------------------------------
+// MapLibre (6.19, as ogis has it) pauses a source while a layer of it is
+// restyled (its radius, its visibility, the colours of a palette), and a new
+// tile address that comes meanwhile (ogis's, for a new measure, species or
+// view) is then only read again from the tiles it holds: the map kept the
+// measure before, and zooming mixed in tiles of the new one. So whenever the
+// page restyles the atlas's layers, it asks for the tiles again once the style
+// has caught up (by the first frame drawn after).
+let refetching = false;
+const refetchAtlas = () => {
+  const map = og.map;
+  if (!map || refetching) return;
+  refetching = true;
+  map.once("render", () => {
+    refetching = false;
+    const s = map.getSource("atlas");
+    if (s?.tiles) s.setTiles([...s.tiles]);
+  });
+  map.triggerRepaint();
+};
 
 // The species list by group -------------------------------------------------
 // A list of the groups above the species list, the species list holding the
-// chosen group's only, and by weight only the taxa with a mean by weight
-// (WEIGHED). The group is not in the address: it is the one that holds the
-// species there. A species with no mean by weight gives way, when weight is
-// chosen, to the first of its group's that has one.
+// chosen group's only, and by weight, by length or as a change only the taxa
+// with a mean of it somewhere (HAS). The group is not in the address: it is the
+// one that holds the species there. A species with no such mean gives way, when
+// that measure is chosen, to the first of its group's that has one.
 const sel = document.getElementById("atlas_species");
 const measureSel = document.getElementById("atlas_measure");
-const measure = () => ["weight", "occurrence"].includes(measureSel?.value) ? measureSel.value : "numbers";
+const measure = () => BANDS.measures.includes(measureSel?.value) ? measureSel.value : "numbers";
 if (sel) {
   const byValue = new Map([...sel.options].map(o => [o.value, o]));
   const groupsFor = m => SECTIONS.map(([label, values]) =>
-      [label, values.filter(x => byValue.has(x) && (m !== "weight" || WEIGHED.has(x)))])
+      [label, values.filter(x => byValue.has(x) && (!HAS[m] || HAS[m].has(x)))])
     .filter(([, values]) => values.length);
   let groups = groupsFor(measure());
   const row = sel.parentElement, lab = row.querySelector("label");
@@ -48,11 +70,13 @@ if (sel) {
   measureSel?.addEventListener("change", () => regroup(groups[+pick.value]?.[0]));
 }
 
-// By weight, the legend's classes in kilograms and the unit under the bar; as
-// occurrence, the classes as shares of hauls (OCC, map.R) and its own unit.
-// ogis writes both after this script has run and again on its own events, so
-// the layer's box is watched; a label is set only where it differs, which ends
-// the round its own change starts.
+// The legend by measure: by weight, the classes in kilograms; as occurrence,
+// shares of hauls; by length, the taxon's own classes in cm; as a change, the
+// change's classes in its own colours (BANDS, map.R); and the unit under the
+// bar. ogis writes them after this script has run and again on its own events,
+// so the layer's box is watched; a label is set only where it differs, which
+// ends the round its own change starts. A swatch's colour is set beside it,
+// which the watch does not see.
 (() => {
   const box = document.getElementById("lyr-atlas") ?? document.body;
   const kg = t => {
@@ -60,28 +84,38 @@ if (sel) {
     if (!m) return t;
     return m[1] === "rare" ? "under 0.1 kg" : m[2].replace(" on", " kg on").replace(/(\d)$/, "$1 kg");
   };
-  const share = t => {
-    const i = CLASSES.indexOf(t.split(" ")[0]);
-    return i < 0 ? t : OCC.classes[i];
+  const cm = x => String(+(+x).toFixed(1));
+  const lengths = sp => {
+    const b = BANDS.len[sp];
+    return b ? [`under ${cm(b[0])} cm`, ...b.slice(1).map((x, i) => `${cm(b[i])}-${cm(x)} cm`), `${cm(b[5])} cm on`] : null;
   };
-  const UNITS = { numbers: "Numbers per hour", weight: "Kilograms per hour", occurrence: "Share of hauls that caught it" };
+  const NO_MEAN = { length: "caught, no length", change: "caught, not compared" };
+  const UNITS = {
+    numbers: "Numbers per hour", weight: "Kilograms per hour", occurrence: "Share of hauls that caught it",
+    caught: "Numbers per hour where caught", length: "Mean length (cm)",
+    change: `Numbers per hour, ${BANDS.spans.after} against ${BANDS.spans.before}`
+  };
   const relabel = () => {
-    const ms = measure();
-    // as occurrence the bar's end numbers, ogis's per-hour scale, are hidden (map.R's css)
-    document.body.classList.toggle("atlas-occ", ms === "occurrence");
+    const ms = measure(), sp = document.getElementById("atlas_species")?.value;
+    // a measure of classes of its own: the bar's end numbers, ogis's per-hour scale, hidden (map.R's css)
+    document.body.classList.toggle("atlas-classes", !!BANDS.sets[ms]);
+    const labels = ms === "occurrence" ? BANDS.occ : ms === "change" ? BANDS.change : ms === "length" ? lengths(sp) : null;
+    const colours = ms === "change" ? BANDS.colours.change : BANDS.colours.atlas;
     for (const el of document.querySelectorAll("#atlas-legend span[data-t]")) {
-      const t = ms === "occurrence" ? share(el.dataset.t) : ms === "weight" ? kg(el.dataset.t) : el.dataset.t;
+      const d = el.dataset.t, i = CLASSES.indexOf(d.split(" ")[0]);
+      const t = i >= 0 && labels ? labels[i] : i >= 0 && ms === "weight" ? kg(d) : NO_MEAN[ms] && d === "caught, no mean" ? NO_MEAN[ms] : d;
       if (el.textContent !== t) el.textContent = t;
+      const sw = el.previousElementSibling;
+      if (i >= 0 && sw && sw.dataset.c !== colours[i]) { sw.dataset.c = colours[i]; sw.style.background = colours[i]; }
     }
+    // the unit, the longest one written there first ("Numbers per hour" begins two others)
     const unit = document.getElementById("unitlab");
-    if (unit) {
-      for (const u of Object.values(UNITS)) {
-        if (u !== UNITS[ms] && unit.textContent.includes(u)) unit.textContent = unit.textContent.replace(u, UNITS[ms]);
-      }
-    }
+    const was = unit && Object.values(UNITS).sort((a, b) => b.length - a.length).find(u => unit.textContent.includes(u));
+    if (was && was !== UNITS[ms]) unit.textContent = unit.textContent.replace(was, UNITS[ms]);
   };
   new MutationObserver(relabel).observe(box, { childList: true, characterData: true, subtree: true });
   measureSel?.addEventListener("change", relabel);
+  sel?.addEventListener("change", relabel);
   relabel();
 })();
 
@@ -96,7 +130,8 @@ if (sel) {
 // largest a quarter of its area, over four steps), are the alternatives. For
 // the probability of capture, a share from 0 to 1, the default is the share
 // itself. A choice made in the list, or given in the address, holds whatever
-// the measure. The largest bubble's diameter is 0.78 of a cell's
+// the measure. The mean length and the change are drawn as tiles only, the
+// choice of bubbles kept for the other measures. The largest bubble's diameter is 0.78 of a cell's
 // width, a cell's height at 50°N, on one scale for the whole map (fitted to
 // each cell's own height it would shrink the southern bubbles, where Mercator
 // draws the cells flatter); "spills over", the default, makes it 1.7 times that.
@@ -139,6 +174,8 @@ if (sel) {
   let chosen = SCALES[q0.get("size")] ? q0.get("size") : null;
   const defaultSize = () => measure() === "occurrence" ? "numbers" : "sqrt";
   const size = () => chosen ?? defaultSize();
+  const tilesOnly = () => BANDS.tiles_only.includes(measure());
+  const shown = () => tilesOnly() ? "tiles" : style;
 
   // the controls, after the season's
   const vrow = document.getElementById("atlas_view")?.parentElement;
@@ -188,7 +225,7 @@ if (sel) {
   };
   const drawKey = () => {
     const sp = document.getElementById("atlas_species").value, top = TOPS[measure()]?.[sp];
-    const per = measure() === "weight" ? "kg per hour" : "per hour";
+    const per = measure() === "weight" ? "kg per hour" : measure() === "caught" ? "per hour where caught" : "per hour";
     // occurrence: shares of hauls, on a fixed scale, nothing above its top
     const occ = measure() === "occurrence", label = v => occ ? `${+(v * 100).toPrecision(2)}%` : fmt(v);
     const sw = (c, t) => `<div><span class="sw" style="background:${c}"></span>${t}</div>`;
@@ -210,7 +247,7 @@ if (sel) {
     key.innerHTML = `<svg width="${x}" height="${h}" viewBox="0 0 ${x} ${h}" style="max-width:100%;height:auto">${svg}</svg>` +
       (occ ? `<div class="bk-note">Bubble area by ${S.text.replace("the catch per hour", "the share of hauls that caught it")}, ` +
              `on a fixed scale: the largest where every haul caught it. Bubbles grow with the zoom.</div>`
-           : `<div class="bk-note">Bubble area by ${S.text}, on this species' scale: the largest at ${fmt(top)} ${per}, ` +
+           : `<div class="bk-note">Bubble area by ${measure() === "caught" ? S.text.replace("per hour", "per hour where caught") : S.text}, on this species' scale: the largest at ${fmt(top)} ${per}, ` +
              `the 95th percentile of its cells over the whole year; a darker edge, above it. Bubbles grow with the zoom.</div>`) + states;
   };
 
@@ -251,8 +288,23 @@ if (sel) {
     foundRow.append(b, document.createElement("br"), followLabel);
   };
 
+  // a layout or paint property set only where it differs; true where it did
+  const set = (kind, id, name, value) => {
+    const cur = kind === "layout" ? map.getLayoutProperty(id, name) : map.getPaintProperty(id, name);
+    if (JSON.stringify(cur) === JSON.stringify(value)) return false;
+    if (kind === "layout") map.setLayoutProperty(id, name, value); else map.setPaintProperty(id, name, value);
+    return true;
+  };
+  // the change in its own palette, the other measures in the atlas's (map.R)
+  const palette = () => {
+    const pal = document.getElementById("palette"), want = measure() === "change" ? "atlas-change" : "atlas";
+    if (!pal || pal.value === want || ![...pal.options].some(o => o.value === want)) return false;
+    pal.value = want;
+    pal.dispatchEvent(new Event("change"));
+    return true;
+  };
   const addLayers = () => {
-    if (!map.getSource("atlas") || map.getLayer("atlas-bubbles")) return;
+    if (!map.getSource("atlas") || map.getLayer("atlas-bubbles")) return false;
     map.addLayer({ id: "atlas-under", type: "fill", source: "atlas", "source-layer": "cells",
                    layout: { visibility: "none" },
                    paint: { "fill-color": UNDER, "fill-outline-color": "#ffffff" } },
@@ -264,27 +316,35 @@ if (sel) {
                             "circle-stroke-color": ["case", ["==", ["get", "over"], 1], RING, "#ffffff"],
                             "circle-stroke-width": ["case", ["==", ["get", "over"], 1], 1, 0.5] } },
                  map.getLayer("shore-line") ? "shore-line" : undefined);
+    return true;
   };
   const apply = () => {
-    addLayers();
-    const on = style === "bubbles" && document.getElementById("atlas")?.checked !== false;
+    let restyled = addLayers();
+    const bubbles = shown() === "bubbles";
+    const on = bubbles && document.getElementById("atlas")?.checked !== false;
     const op = +(document.getElementById("opacity")?.value ?? 85) / 100;
     showFound(FOUND[document.getElementById("atlas_species").value]);
     if (map.getLayer("atlas-bubbles")) {
-      map.setLayoutProperty("atlas-under", "visibility", on ? "visible" : "none");
-      map.setLayoutProperty("atlas-bubbles", "visibility", on ? "visible" : "none");
+      restyled = set("layout", "atlas-under", "visibility", on ? "visible" : "none") | restyled;
+      restyled = set("layout", "atlas-bubbles", "visibility", on ? "visible" : "none") | restyled;
       // the cells under the bubbles hide the atlas's colours; the opacity is the bubbles'
-      map.setPaintProperty("atlas-under", "fill-opacity", 1);
-      map.setPaintProperty("atlas-bubbles", "circle-radius", radius());
-      map.setPaintProperty("atlas-bubbles", "circle-opacity", op * (spill ? 0.65 : 1));
+      restyled = set("paint", "atlas-under", "fill-opacity", 1) | restyled;
+      restyled = set("paint", "atlas-bubbles", "circle-radius", radius()) | restyled;
+      restyled = set("paint", "atlas-bubbles", "circle-opacity", op * (spill ? 0.65 : 1)) | restyled;
     }
-    spillRow.style.display = style === "bubbles" ? "" : "none";
-    sizeRow.style.display = style === "bubbles" ? "" : "none";
+    restyled = palette() | restyled;
+    if (restyled) refetchAtlas();
+    // the mean length and the change as tiles, the choice of bubbles kept for the others
+    cellsSel.disabled = tilesOnly();
+    cellsSel.value = shown();
+    cellsSel.title = tilesOnly() ? "This measure is drawn as tiles only" : "";
+    spillRow.style.display = bubbles ? "" : "none";
+    sizeRow.style.display = bubbles ? "" : "none";
     sizeSel.value = size();
-    key.style.display = style === "bubbles" ? "" : "none";
-    if (swatches) swatches.style.display = style === "bubbles" ? "none" : "";
-    if (bar) bar.style.display = style === "bubbles" ? "none" : "";
-    if (style === "bubbles") drawKey();
+    key.style.display = bubbles ? "" : "none";
+    if (swatches) swatches.style.display = bubbles ? "none" : "";
+    if (bar) bar.style.display = bubbles ? "none" : "";
+    if (bubbles) drawKey();
   };
 
   // the choice in the address, which ogis writes from its own controls alone
@@ -313,7 +373,7 @@ if (sel) {
   document.getElementById("atlas")?.addEventListener("change", apply);
   measureSel?.addEventListener("change", apply);
   document.getElementById("opacity")?.addEventListener("input", apply);
-  map.on("zoomend", () => { if (style === "bubbles") drawKey(); });
+  map.on("zoomend", () => { if (shown() === "bubbles") drawKey(); });
   // a new base map rebuilds the style, and with it these layers
   map.on("styledata", () => { if (map.getSource("atlas") && !map.getLayer("atlas-bubbles")) apply(); });
   apply();
@@ -335,11 +395,22 @@ if (sel) {
     if (!map.queryRenderedFeatures(e.point, { layers: ["atlas"] }).length) return;
     const box = map.getContainer().querySelector(".maplibregl-popup-content");
     if (!box || box.querySelector(".fished-by")) return;
-    // as occurrence, the mean on the first line as a share of hauls
-    const c = map.queryRenderedFeatures(e.point, { layers: ["atlas"] })[0]?.properties.cpue, first = box.querySelector("b");
-    if (measure() === "occurrence" && typeof c === "number" && first?.nextSibling) {
-      first.textContent = `${+(c * 100).toPrecision(2)}%`;
-      first.nextSibling.textContent = " of hauls caught it, the atlas's mean";
+    // the first line in the measure's terms: ogis writes it as a mean per hour
+    const pr = map.queryRenderedFeatures(e.point, { layers: ["atlas"] })[0]?.properties ?? {};
+    const c = pr.cpue, first = box.querySelector("b"), rest = first?.nextSibling, ms = measure();
+    const num = v => v >= 100 ? Math.round(v).toLocaleString("en") : String(+v.toPrecision(2));
+    const line = (b, t) => { first.textContent = b; rest.textContent = t; };
+    const both = typeof pr.b === "number" && typeof pr.f === "number";
+    if (first && rest && ms !== "numbers" && ms !== "weight") {
+      if (c === 0 && !both) line("not caught", " in the hauls averaged");
+      else if (ms === "occurrence" && typeof c === "number") line(`${+(c * 100).toPrecision(2)}%`, " of hauls caught it, the atlas's mean");
+      else if (ms === "caught" && typeof c === "number") line(num(c), " per hour where caught, the atlas's mean");
+      else if (ms === "length" && typeof c === "number") line(`${+c.toFixed(1)} cm`, " mean length, the atlas's three steps");
+      else if (ms === "length") line("no length", ": caught, but not measured in the hauls averaged");
+      else if (ms === "change" && both) {
+        line(pr.b === 0 ? `caught ${BANDS.spans.after} only` : pr.f === 0 ? `caught ${BANDS.spans.before} only` : `×${+(pr.f / pr.b).toPrecision(2)}`,
+             `: ${num(pr.b)} per hour in ${BANDS.spans.before}, ${num(pr.f)} in ${BANDS.spans.after}, the surveys compared`);
+      } else if (ms === "change") line("not compared", `: caught, but no survey fished the cell in ${BANDS.min_years} years of each half`);
     }
     const view = document.getElementById("atlas_view")?.value;
     const by = FISHED_BY[view]?.[`${centre(e.lngLat.lng, CELL[0])},${centre(e.lngLat.lat, CELL[1])}`];

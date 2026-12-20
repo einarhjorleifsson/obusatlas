@@ -5,7 +5,9 @@ An experiment. It redraws the distribution maps of Heessen, Daan & Ellis (eds)
 every fish and invertebrate taxon in ICES DATRAS's bottom-trawl surveys (animals
 only: the algae some surveys record are left out), and extends them south
 to the Bay of Biscay and the Iberian coast (EVHOE, BTS-VIII, SP-NORTH, PT-IBTS,
-SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
+SP-ARSA). Only the spatial view: no depth or length distributions, and of
+time and length only what a map can hold, a cell's mean length and its change
+between the two halves of the years.
 
 - **`build.R`** computes the maps with obus (the catch of each haul from
   `dr_add_catch()`) and the atlas's averaging, in three steps per
@@ -14,8 +16,10 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   writes them for 2004–2025 (`YEARS`), for the whole year and for each half,
   Q1–Q2 and Q3–Q4 (`HALVES`, by DATRAS's survey quarter), to `data/`, with the
   hauls that caught each species (every haul, invalid ones too) and the cells
-  fished. Each map twice: in numbers per hour, as the atlas, and in weight
-  per hour (kg). About three minutes.
+  fished. Each map in six measures: in numbers per hour, as the atlas; in
+  weight per hour (kg); as the probability of capture; in numbers where
+  caught; as the mean length; and as the change in numbers per hour. About a
+  quarter of an hour.
   - **The halves** are the atlas's winter/spring and summer/autumn, for its
     reasons, which hold for 2004–2025: few surveys run in Q2, and Q3 and Q4
     surveys often run across 1 October. Q4–Q1 and Q2–Q3 would put both BITS
@@ -48,20 +52,50 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
     maps average, and a record with no number counts as caught. It is a chance
     per haul, so it depends on the gear and the length of the tow. Its classes
     are its own (`OCC_BREAKS`: under 5%, 5-10%, 10-20%, then steps of 20%).
+  - **Numbers where caught**: the same three steps over the hauls that caught
+    the taxon alone. With the probability of capture it splits the mean catch
+    in two, roughly its product, so a taxon caught rarely but in large numbers
+    is told from one caught often in small. Its classes are the atlas's.
+  - **Mean length** (cm), from obus's `HL_length`: in each year, season and
+    survey, the mean length of the catch per hour (`n_hour`) at the midpoints of
+    the length classes (`LengthClass` is a class's lower bound); then the mean
+    of those over years and seasons, and over surveys. A taxon keeps the length
+    type most of its typed records give (carapace length for Nephrops), records
+    of another type left out, those with none kept (a fifth of a percent of the
+    typed rows go). A haul whose lengths cannot be raised (no sub-sampling
+    factor, no duration) is left out. A gear selects sizes, so a cell fished by
+    a beam trawl and a GOV averages two size ranges. Each taxon's classes are
+    its own: the sevenths of its cell means over the whole year, to the
+    centimetre (`LEN_BREAKS` in `meta.rds`).
+  - **Change**: numbers per hour in 2015–2025 against 2004–2014 (`SPLIT`), by
+    the same steps within each half. A survey enters a cell only where it
+    fished it in at least three years of each half (`MIN_YEARS`), so that a
+    change is never one survey's catch against another's; the cell's change is
+    the mean of those surveys in the later half against their mean in the
+    earlier, in seven classes (`CHANGE_BREAKS`: down 3x or more, down 1.5–3x,
+    about the same, up 1.5–3x, up 3x or more, and caught in one half only). A
+    change of gear, area or recording within a survey is not seen, and a cell
+    of few hauls changes by chance.
+  - Where an invertebrate was looked for and not caught, the last three
+    measures take numbers' zeros.
 - **`check_build.R`** redoes the three steps by hand, in memory, for a sample of
   fish, invertebrates (with their zeros as above) and pooled groups, cells and
-  views, in numbers, in weight and as occurrence, and requires the stored
-  values to agree.
+  views, in each of the six measures (the change by its two means, the mean
+  length from `HL_length`), and requires the stored values to agree.
 - **`depth.R`** makes the 50, 100 and 200 m isobaths the atlas draws on every
   map from the GEBCO 2026 grid (GEBCO Compilation Group (2026) GEBCO 2026 Grid;
   public domain), read from a local subset (`OBUSATLAS_GEBCO` names another).
 - **`map.R`** draws them with ogis as a grid layer, as ogis's effort map draws
   its cells: DuckDB cuts each tile for the species and the view chosen alone,
-  in a few milliseconds. "Measure" picks numbers or weight per hour, or the
-  probability of capture; by weight the species list holds only the taxa with
-  a mean by weight somewhere. Occurrence's tiles use the same seven colours for
-  its own classes, and its bubbles a fixed scale, the largest where every haul
-  caught it.
+  in a few milliseconds. "Measure" picks one of the six; by weight, by length
+  or as a change the species list holds only the taxa with such a mean
+  somewhere. Occurrence's tiles use the same seven colours for its own classes,
+  and its bubbles a fixed scale, the largest where every haul caught it. The
+  mean length's tiles use them for each taxon's own classes, pale for the
+  smallest. The change is drawn in a diverging palette of its own (ColorBrewer
+  PiYG, colour-blind safe, its palest steps left out so that no class reads as
+  white, and a pale yellow for about the same), and the popup gives both means.
+  The mean length and the change are drawn as tiles only.
   The cells are drawn in one of two ways, chosen in "Cells as". Bubbles, the
   default, in ColorBrewer Set1 red, as obusdash draws them: on the species' own
   scale (the largest bubble at the 95th percentile of its cells over the whole
@@ -104,11 +138,17 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   http://127.0.0.1:8791 within seconds.
   A view is an address:
   `?atlas_species=Merluccius merluccius&atlas_view=Q3-Q4 · 2004-2025`, with
-  `atlas_measure=weight` or `occurrence`, `cells=tiles`, `size=numbers`,
+  `atlas_measure=weight`, `occurrence`, `caught`, `length` or `change`, `cells=tiles`, `size=numbers`,
   `sqrt` or `log`, `spill=0` or `follow=1` where the choice is not the default.
   ogis rewrites the address before the page's script runs and drops the
   page's own choices, so the script reads them from the address the page was
   opened with and writes them back.
+  MapLibre (6.19, as ogis has it) pauses a source while one of its layers is
+  restyled, and a new tile address that comes meanwhile is then only read
+  again from the tiles it holds, so the map kept the measure before (and
+  zooming mixed in the new one). The page restyles its layers when the measure
+  changes (the bubbles' default area, the change's palette), so it asks for
+  the tiles again once the style has caught up.
 
 ## The static page
 

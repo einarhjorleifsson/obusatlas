@@ -10,9 +10,11 @@
 //                          averaged (h), every haul (a) and surveys (u);
 //   atlas/t/<taxon>.json   by view, the hauls that caught the taxon (p), and
 //                          by measure its means (c; null where caught with no
-//                          mean), hauls (h) and surveys (u) averaged; for
-//                          occurrence, each mean's class too (k, into OCC).
-// A cell is an index into cells.json's lon and lat. map.R puts START, OCC and
+//                          mean), hauls (h) and surveys (u) averaged; for a
+//                          measure with classes of its own (BANDS.sets), each
+//                          mean's class too (k, null where absent or not
+//                          counted); for the change, its two means (b, f).
+// A cell is an index into cells.json's lon and lat. map.R puts START, BANDS and
 // NOT_RECORDED in front of this script, and page.js after it.
 (() => {
   const DIR = "atlas/";
@@ -75,13 +77,13 @@
   };
   const zz = v => (v << 1) ^ (v >> 31);
 
-  const CELL_KEYS = ["v", "cpue", "n_units", "n_hauls", "n_present", "n_hauls_all"];
+  const CELL_KEYS = ["v", "cpue", "n_units", "n_hauls", "n_present", "n_hauls_all", "b", "f"];
   const tile = async url => {
     const m = url.match(/\/(\d+)\/(\d+)\/(\d+)(?:\?(.*))?$/);
     const z = +m[1], x = +m[2], y = +m[3], q = new URLSearchParams(m[4] ?? "");
     const sp = q.get("atlas_species") || START.species, vw = q.get("atlas_view") || START.view;
     let ms = q.get("atlas_measure") || START.measure;
-    if (!["numbers", "weight", "occurrence"].includes(ms)) ms = START.measure;
+    if (!BANDS.measures.includes(ms)) ms = START.measure;
     const [C, T] = await Promise.all([cellsAt, taxon(sp)]);
     const f = C.fished[vw];
     if (!f) return new ArrayBuffer(0);
@@ -111,14 +113,18 @@
       if (left === right || top_ === bottom) return;
       const ai = A.get(ci), pn = P.get(ci), has = ai !== undefined;
       const c = has ? a.c[ai] : undefined;
-      const noMean = has && c === null, absent = has && c === 0;
-      const v = noMean ? null : absent ? 0 : has && c > 0 ? (ms === "occurrence" ? OCC.v[a.k[ai]] : Math.max(c, 1.0001e-4))
+      // a measure with classes of its own: by its class, its mean as it is (a
+      // change caught in the later half only has none)
+      const kc = has && a.k ? a.k[ai] : null, cls = kc !== null && kc !== undefined;
+      const noMean = has && !cls && c === null, absent = has && !cls && c === 0;
+      const v = noMean ? null : absent ? 0 : cls ? BANDS.v[kc] : has && c > 0 ? Math.max(c, 1.0001e-4)
         : pn !== undefined ? null : inv ? NOT_RECORDED : 0;
-      const cpue = absent || (pn === undefined && !inv) ? 0 : has && c > 0 ? c : null;
+      const cpue = absent || (pn === undefined && !inv) ? 0 : cls || (has && c > 0) ? c : null;
+      const b = has && a.b ? a.b[ai] : null, fv = has && a.f ? a.f[ai] : null;
       const nh = has && a.h[ai] !== null ? a.h[ai] : inv ? 0 : f.h[k];
       const nu = has && a.u[ai] !== null ? a.u[ai] : inv ? 0 : f.u[k];
       cells.push([[9, zz(left), zz(top_), 26, zz(right - left), 0, 0, zz(bottom - top_), zz(left - right), 0, 15],
-                  [v, cpue, nu, nh, pn ?? 0, f.a[k]]]);
+                  [v, cpue, nu, nh, pn ?? 0, f.a[k], b, fv]]);
     });
     // the centres of the cells that caught the taxon (every haul), in the tile
     // that holds the centre: q, the mean's share of the taxon's scale (up to

@@ -24,8 +24,12 @@ STATIC <- isTRUE(get0("STATIC", ifnotfound = FALSE))
 SEASONS <- c("All year", names(meta$halves))
 PERIOD <- paste(meta$years, collapse = "-")
 START <- list(species = "Gadus morhua", view = paste("All year", PERIOD, sep = " \u00b7 "), measure = "numbers")
+# The two halves of the years the change compares
+SPANS <- c(before = paste0(meta$years[1], "-", meta$split), after = paste0(meta$split + 1, "-", meta$years[2]))
 MEASURES <- c(numbers = "numbers per hour", weight = "weight per hour (kg)",
-              occurrence = "probability of capture")
+              occurrence = "probability of capture", caught = "numbers per hour where caught",
+              length = "mean length (cm)",
+              change = paste0("change in numbers per hour, ", SPANS[["after"]], " against ", SPANS[["before"]]))
 stopifnot(setequal(names(MEASURES), names(meta$measures)))
 
 # The colours: the atlas's classes, a factor of ten apart, in steps of magma,
@@ -54,11 +58,27 @@ atlas_palette <- list(
   colors = rep(unname(CLASS_COLOURS), DECADES * K), use = "grid"
 )
 NO_NUMBER <- "#999999"   # ogis's colour for a cell with no value
-# Occurrence's classes (build.R) drawn in the same seven steps, each at a value
-# in the middle of its step's band: the legend reads them as shares (page.js)
+# The measures drawn by classes of their own (build.R): occurrence, the mean
+# length (each taxon's own classes) and the change, each class drawn in the
+# seven steps at a value in the middle of its step's band (BAND_V); the legend
+# reads them as shares, lengths or changes (page.js). The change is drawn in a
+# diverging palette of its own, ColorBrewer's PiYG (colour-blind safe), its
+# palest steps left out so that no class reads as a cell fished and not caught,
+# and a pale yellow for about the same
 OCC_CLASSES <- meta$occ_classes
-OCC_V <- 10^c(-2.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.5)
-stopifnot(length(OCC_CLASSES) == length(meta$classes), length(OCC_V) == length(OCC_CLASSES))
+CLASS_SETS <- list(occurrence = meta$occ_classes, length = meta$len_classes, change = meta$change_classes)
+BAND_V <- 10^c(-2.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.5)
+CHANGE_COLOURS <- c("#8e0152", "#c51b7d", "#e9a3c9", "#ffeda0", "#a1d76a", "#4d9221", "#276419")
+CHANGE_LABELS <- c(paste0("caught ", SPANS[["before"]], " only"), "down 3x or more", "down 1.5-3x",
+                   "about the same", "up 1.5-3x", "up 3x or more", paste0("caught ", SPANS[["after"]], " only"))
+stopifnot(all(lengths(CLASS_SETS) == length(meta$classes)), length(BAND_V) == length(meta$classes),
+          !anyDuplicated(c(meta$classes, unlist(CLASS_SETS))))
+change_palette <- list(
+  id = "atlas-change", label = "change (PiYG)", source = "ColorBrewer",
+  colors = rep(c(unname(CLASS_COLOURS[1:2]), CHANGE_COLOURS), DECADES * K), use = "grid"
+)
+# Drawn as tiles only: a bubble's area says nothing of a length or a change
+TILES_ONLY <- c("length", "change")
 
 # The species list, in sections: fish, then the fish rarely recorded, then the
 # fish recorded only to genus or higher, as submitted (never pooled with their
@@ -102,6 +122,13 @@ invisible(DBI::dbExecute(con, sprintf(
   "CREATE TABLE atlas AS SELECT latin, measure, %s AS view, cell_lon, cell_lat, cpue,
           CAST(class AS VARCHAR) AS class, n_hauls, n_units
    FROM read_parquet(%s) ORDER BY latin, measure, view", view_sql, pq("atlas"))))
+# the change's two means, for its popup (page.js)
+invisible(DBI::dbExecute(con, sprintf(
+  "CREATE TABLE halves AS SELECT latin, %s AS view, cell_lon, cell_lat, before, after
+   FROM read_parquet(%s) WHERE measure = 'change' AND class <> 'absent' ORDER BY latin, view",
+  view_sql, pq("atlas"))))
+duckdb::duckdb_register(con, "class_v", data.frame(class = unlist(CLASS_SETS, use.names = FALSE),
+                                                   v = rep(BAND_V, length(CLASS_SETS))))
 invisible(DBI::dbExecute(con, sprintf(
   "CREATE TABLE presence AS SELECT latin, %s AS view, cell_lon, cell_lat, n_present
    FROM read_parquet(%s) ORDER BY latin, view", view_sql, pq("presence"))))
@@ -110,14 +137,21 @@ stopifnot(setequal(VIEWS, DBI::dbGetQuery(con, "SELECT DISTINCT view FROM fished
 # largest bubble at the 95th percentile of the species' cell means over the
 # whole year, so that the halves share it and one extreme cell does not shrink
 # the rest; a cell above it is drawn at full size, with a darker edge.
-# Occurrence's is fixed: the largest bubble where every haul caught it
+# Occurrence's is fixed: the largest bubble where every haul caught it. The
+# measures drawn as tiles only have none.
 invisible(DBI::dbExecute(con, sprintf(
   "CREATE TABLE tops AS SELECT latin, measure,
           CASE WHEN measure = 'occurrence' THEN 1.0 ELSE quantile_cont(cpue, 0.95) END AS top FROM atlas
-   WHERE view = %s AND cpue > 0 GROUP BY latin, measure", DBI::dbQuoteString(con, VIEWS[1]))))
+   WHERE view = %s AND cpue > 0 AND measure NOT IN (%s) GROUP BY latin, measure",
+  DBI::dbQuoteString(con, VIEWS[1]), paste(DBI::dbQuoteString(con, TILES_ONLY), collapse = ", "))))
 TOPS <- DBI::dbGetQuery(con, "SELECT latin, measure, top FROM tops")
-# The taxa with a mean by weight somewhere: the species list when weight is chosen
-WEIGHED_TAXA <- sort(unique(TOPS$latin[TOPS$measure == "weight"]))
+# The taxa with a mean somewhere by weight, by length, or with a change: the
+# species list when one of those is chosen
+HAS <- DBI::dbGetQuery(con, "
+  SELECT DISTINCT measure, latin FROM atlas
+  WHERE measure IN ('weight', 'length', 'change') AND class NOT IN ('absent', 'caught, not counted')
+  ORDER BY measure, latin")
+HAS <- lapply(split(HAS$latin, HAS$measure), I)
 # The page opens on the survey area: the extent of the cells fished
 EXTENT <- DBI::dbGetQuery(con, "SELECT min(cell_lon) AS lon0, min(cell_lat) AS lat0, max(cell_lon) AS lon1,
                                        max(cell_lat) AS lat1 FROM fished")
@@ -140,8 +174,6 @@ FOUND <- DBI::dbGetQuery(con, sprintf(
 # number given, or caught only in hauls not averaged)
 W <- meta$cell[1] / 2
 H <- meta$cell[2] / 2
-OCC_V_SQL <- paste0("CASE a.class ", paste(sprintf("WHEN %s THEN %.10g", DBI::dbQuoteString(con, OCC_CLASSES), OCC_V),
-                                          collapse = " "), " END")
 tiles <- function(z, x, y, params) {
   sp <- params$atlas_species %||% START$species
   vw <- params$atlas_view %||% START$view
@@ -154,8 +186,10 @@ tiles <- function(z, x, y, params) {
   sql <- sprintf("
     WITH f AS (SELECT * FROM fished WHERE view = %2$s
                  AND cell_lon BETWEEN %3$.6f AND %4$.6f AND cell_lat BETWEEN %5$.6f AND %6$.6f),
-    a AS (SELECT cell_lon, cell_lat, cpue, class, n_hauls AS a_hauls, n_units AS a_units
-          FROM atlas WHERE latin = %1$s AND view = %2$s AND measure = %14$s),
+    a AS (SELECT cell_lon, cell_lat, cpue, class, class_v.v AS cv, n_hauls AS a_hauls, n_units AS a_units
+          FROM atlas LEFT JOIN class_v USING (class) WHERE latin = %1$s AND view = %2$s AND measure = %14$s),
+    h AS (SELECT cell_lon, cell_lat, before AS b, after AS f FROM halves
+          WHERE latin = %1$s AND view = %2$s AND %14$s = 'change'),
     p AS (SELECT cell_lon, cell_lat, n_present FROM presence WHERE latin = %1$s AND view = %2$s),
     c AS (
       SELECT f.n_hauls_all, coalesce(p.n_present, 0) AS n_present,
@@ -167,26 +201,31 @@ tiles <- function(z, x, y, params) {
              -- invertebrate was not looked for; none where it was caught with no mean
              CASE WHEN a.class = 'caught, not counted' THEN NULL
                   WHEN a.class = 'absent' THEN 0
-                  -- a weight under the lowest class's 0.0001 kg an hour drawn in it; occurrence by its class
-                  WHEN a.cpue > 0 THEN %15$s
+                  -- a measure with classes of its own by its class; a weight under the lowest class's
+                  -- 0.0001 kg an hour drawn in it
+                  WHEN a.cv IS NOT NULL THEN a.cv
+                  WHEN a.cpue > 0 THEN greatest(a.cpue, 1.0001e-4)
                   WHEN p.n_present IS NOT NULL THEN NULL
                   WHEN %12$s THEN %13$.10g
                   ELSE 0 END AS v,
              CASE WHEN a.class = 'absent' OR (p.n_present IS NULL AND NOT %12$s) THEN 0
-                  WHEN a.cpue > 0 THEN a.cpue END AS cpue,
+                  WHEN a.cv IS NOT NULL OR a.cpue > 0 THEN a.cpue END AS cpue,
+             h.b, h.f,
              ST_MakeEnvelope(radians(f.cell_lon - %7$.6f) * 6378137,
                              ln(tan(pi() / 4 + radians(f.cell_lat - %8$.6f) / 2)) * 6378137,
                              radians(f.cell_lon + %7$.6f) * 6378137,
                              ln(tan(pi() / 4 + radians(f.cell_lat + %8$.6f) / 2)) * 6378137) AS env
-      FROM f LEFT JOIN a USING (cell_lon, cell_lat) LEFT JOIN p USING (cell_lon, cell_lat))
+      FROM f LEFT JOIN a USING (cell_lon, cell_lat) LEFT JOIN p USING (cell_lon, cell_lat)
+             LEFT JOIN h USING (cell_lon, cell_lat))
     SELECT ST_AsMVT({'geometry': ST_AsMVTGeom(env, ST_Extent(ST_TileEnvelope(%9$d, %10$d, %11$d)), 4096, 64, true),
                      'v': v, 'cpue': cpue, 'n_units': CAST(n_units AS INTEGER), 'n_hauls': CAST(n_hauls AS INTEGER),
-                     'n_present': CAST(n_present AS INTEGER), 'n_hauls_all': CAST(n_hauls_all AS INTEGER)},
+                     'n_present': CAST(n_present AS INTEGER), 'n_hauls_all': CAST(n_hauls_all AS INTEGER),
+                     'b': b, 'f': f},
                     'cells', 4096) AS tile
     FROM c",
     DBI::dbQuoteString(con, sp), DBI::dbQuoteString(con, vw), bd[1] - W, bd[3] + W, bd[2] - H, bd[4] + H, W, H,
     as.integer(z), as.integer(x), as.integer(y), if (inv) "true" else "false", NOT_RECORDED,
-    DBI::dbQuoteString(con, ms), if (ms == "occurrence") OCC_V_SQL else "greatest(a.cpue, 1.0001e-4)")
+    DBI::dbQuoteString(con, ms))
   t <- DBI::dbGetQuery(con, sql)$tile[[1]]
   # the centres of the cells that recorded the species (every haul), in the tile
   # that holds the centre only (a circle is drawn whole, across tiles): where it
@@ -216,9 +255,12 @@ built <- as.integer(as.numeric(Sys.time()))
 cells <- og_layer(
   "atlas", "grid", label = "Average catch per hour",
   info = paste(
-    "In numbers or in weight (kg), as chosen, or as the probability of capture: the share of hauls that",
-    "caught it. As tiles, the atlas's classes, on a fixed scale; as bubbles, on the species' own (occurrence",
-    "on a fixed one, every haul the largest). White: fished, the species not caught.",
+    "In numbers or in weight (kg), as chosen; as the probability of capture, the share of hauls that",
+    "caught it; in numbers where caught, over the hauls that caught it alone; as its mean length; or as",
+    "the change in numbers per hour between the two halves of the years. As tiles, the atlas's classes, on a",
+    "fixed scale (the mean length's each taxon's own); as bubbles, on the species' own (occurrence on a fixed",
+    "one, every haul the largest; the mean length and the change as tiles only). White: fished, the species",
+    "not caught.",
     "Pale blue: fished, but an invertebrate not looked for there (its survey, year, quarter and country never",
     "reported it). Grey: caught, with no mean, as it was reported with no number (or, by weight, not weighed)",
     "or caught only in hauls not averaged."),
@@ -313,6 +355,25 @@ texts <- list(
     "the hauls the catch maps average, and a record with no number counts as caught. It is a chance per",
     "haul, so it depends on the gear and the length of the tow: it shows where a taxon is caught, not how",
     "many there are. As tiles, classes of its own in the same colours; as bubbles, on a fixed scale."),
+  about_4d = paste(
+    "Numbers per hour where caught: the same three steps over the hauls that caught the taxon alone. With the",
+    "probability of capture it splits the average catch in two, roughly its product: a taxon caught rarely",
+    "but in large numbers is told from one caught often in small."),
+  about_4e = paste(
+    "Mean length: in each year, season and survey, the mean length of the catch per hour, from the length",
+    "frequencies raised to the haul, at the middle of each length class; then the mean over years and seasons,",
+    "and over surveys. A taxon keeps the length type most of its records give (carapace length for Nephrops,",
+    "for one), records of another left out. A survey's gear selects sizes: a cell fished by a beam trawl and a",
+    "GOV averages two size ranges. The classes are each taxon's own, the sevenths of its cells over the whole",
+    "year, pale for the smallest."),
+  about_4f = paste0(
+    "Change: numbers per hour in ", SPANS[["after"]], " against ", SPANS[["before"]], ", by the same steps",
+    " within each half. A survey enters a cell only where it fished it in at least ", meta$min_years,
+    " years of each half, so that a change is never one survey's catch against another's; the cell's",
+    " change is the mean of those surveys in the later half against their mean in the earlier. A cell",
+    " caught in, but not compared, is grey. A change in a survey's gear, area or recording within its",
+    " years is not seen here, and a cell of few hauls changes by chance: the popup gives both means and",
+    " the hauls."),
   about_5 = paste0(
     "Experimental. Built ", format(meta$built, "%Y-%m-%d"), " with obus ", meta$obus, " from ",
     meta$tables, ". Data: ICES DATRAS, ICES, Copenhagen. Depth lines: GEBCO Compilation Group (2026)",
@@ -323,7 +384,7 @@ m <- og_map(
   title = "Fish atlas: average catch per hour, fish and invertebrates",
   view = list(bounds = BOUNDS),
   basemaps = og_basemaps(first = "light"),
-  palettes = c(list(atlas_palette), og_palettes()),
+  palettes = c(list(atlas_palette, change_palette), og_palettes()),
   texts = texts,
   about = names(texts),
   # the land, the depth lines and the shoreline in a box of their own, folded
@@ -360,12 +421,16 @@ m <- og_map(
                                            auto_unbox = TRUE), ";\n",
       "const TOPS = ", jsonlite::toJSON(lapply(split(TOPS, TOPS$measure), function(d) as.list(setNames(d$top, d$latin))),
                                         auto_unbox = TRUE, digits = NA), ";\n",
-      "const WEIGHED = new Set(", jsonlite::toJSON(WEIGHED_TAXA), ");\n",
+      "const HAS = Object.fromEntries(Object.entries(", jsonlite::toJSON(HAS), ").map(([k, v]) => [k, new Set(v)]));\n",
       "const FOUND = ", jsonlite::toJSON(setNames(lapply(seq_len(nrow(FOUND)), function(i) unlist(FOUND[i, -1])),
                                                   FOUND$latin), digits = NA), ";\n",
       "const CELL = ", jsonlite::toJSON(meta$cell), ";\n",
       "const CLASSES = ", jsonlite::toJSON(meta$classes), ";\n",
-      "const OCC = ", jsonlite::toJSON(list(classes = OCC_CLASSES, v = OCC_V), digits = NA), ";\n",
+      "const BANDS = ", jsonlite::toJSON(list(
+        v = BAND_V, sets = CLASS_SETS, occ = OCC_CLASSES, change = CHANGE_LABELS,
+        colours = list(atlas = unname(CLASS_COLOURS[meta$classes]), change = CHANGE_COLOURS),
+        len = meta$len_breaks, spans = as.list(SPANS), tiles_only = TILES_ONLY, min_years = jsonlite::unbox(meta$min_years),
+        measures = names(MEASURES)), digits = NA, auto_unbox = FALSE), ";\n",
       "const FISHED_BY = ", jsonlite::toJSON(FISHED_BY, auto_unbox = TRUE), ";\n",
       # the static page's tiles, made in the browser by map.R's rules (export_static.R)
       if (STATIC) paste0(
@@ -378,7 +443,7 @@ m <- og_map(
       ".row:has(> #palette), .row:has(> #stretch), .row.range:has(#lo), .dual-vals, .row:has(> #fit), #novalue",
       "{ display: none; }",
       "#bubble-key { margin: 6px 0 2px; font-size: 12px; }",
-      "body.atlas-occ #lyr-atlas .legend .ends { display: none; }",
+      "body.atlas-classes #lyr-atlas .legend .ends { display: none; }",
       ".fished-by { margin-top: 5px; padding-top: 4px; border-top: 1px solid #e0e0e0; font-size: 11px; color: #444; }",
       "#atlas-records { font-size: 12px; color: #444; margin: 2px 0 4px; }",
       "#atlas-records button { font-size: 12px; margin-left: 6px; }",
