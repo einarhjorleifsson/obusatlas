@@ -2,7 +2,8 @@
 
 An experiment. It redraws the distribution maps of Heessen, Daan & Ellis (eds)
 2015, *Fish atlas of the Celtic Sea, North Sea, and Baltic Sea* (ch. 5.3.2), for
-every fish species in ICES DATRAS's bottom-trawl surveys, and extends them south
+every fish and invertebrate taxon in ICES DATRAS's bottom-trawl surveys (animals
+only: the algae some surveys record are left out), and extends them south
 to the Bay of Biscay and the Iberian coast (EVHOE, BTS-VIII, SP-NORTH, PT-IBTS,
 SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
 
@@ -10,34 +11,94 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   `dr_add_catch()`) and the atlas's averaging, in three steps per
   sub-rectangle (0.5° × 0.25°): the mean over hauls by year, season and survey;
   the mean of those by survey; the mean over surveys, each counting once. It
-  writes them for every season (both, Q1–Q2, Q3–Q4) and period (all years, the
-  atlas's years 1977–2013, 2014 on, each decade) to `data/`, with the hauls that
-  caught each species (every haul, invalid ones too) and the cells fished. About
-  two minutes.
+  writes them for 2004–2025 (`YEARS`), for the whole year and for each half,
+  Q1–Q2 and Q3–Q4 (`HALVES`, by DATRAS's survey quarter), to `data/`, with the
+  hauls that caught each species (every haul, invalid ones too) and the cells
+  fished. Each map twice: in numbers per hour, as the atlas, and in weight
+  per hour (kg). About three minutes.
+  - **The halves** are the atlas's winter/spring and summer/autumn, for its
+    reasons, which hold for 2004–2025: few surveys run in Q2, and Q3 and Q4
+    surveys often run across 1 October. Q4–Q1 and Q2–Q3 would put both BITS
+    surveys, EVHOE, SP-NORTH, PT-IBTS, IE-IGFS and SWC-IBTS in the winter half,
+    leaving the summer half almost nothing outside the North Sea: the two maps
+    would differ by where they were fished, not by season.
+  - **Invertebrates' zeros.** The surveys began recording invertebrates at
+    different times, by survey and by country within a survey, and the hauls do
+    not say so (`BycatchSpeciesCode` is "all species" almost everywhere). So a
+    haul is a zero for an invertebrate only where its survey, year, quarter and
+    country reported that taxon in some haul; elsewhere it was not looked for.
+  - **Pooled groups.** The atlas's 19 groups of species hard to tell apart (its
+    Table 5.1) are also built pooled: each haul's rate the sum of its members'
+    (the listed species and the records of their genus or family), unknown
+    where any member's is. Records submitted only to a genus or a family are
+    otherwise mapped as they are, never pooled with their species: a genus may
+    join a southern and a northern species.
+  - **Weight** is the submitted catch weight (obus's `w_hour`), none predicted
+    from lengths. Some surveys weigh few taxa or none (DYFS, SNS), others skip
+    years (BTS before 2007, SWC-IBTS before 2011), and the hauls do not say so.
+    Per taxon a submission mostly weighs all its catches or none, so a survey,
+    year, quarter and country that caught a taxon but weighed it in fewer than
+    nine in ten of those hauls (`WEIGHED`) leaves that taxon's weight map, its
+    hauls that did not catch it with them: counting its zeros while its catches
+    could not count would pull the mean down. A survey that never caught the
+    taxon keeps its hauls, since what was not caught weighs nothing.
 - **`check_build.R`** redoes the three steps by hand, in memory, for a sample of
-  species, cells and views, and requires the stored values to agree.
+  fish, invertebrates (with their zeros as above) and pooled groups, cells and
+  views, in numbers and in weight, and requires the stored values to agree.
 - **`depth.R`** makes the 50, 100 and 200 m isobaths the atlas draws on every
   map from the GEBCO 2026 grid (GEBCO Compilation Group (2026) GEBCO 2026 Grid;
   public domain), read from a local subset (`OBUSATLAS_GEBCO` names another).
 - **`map.R`** draws them with ogis as a grid layer, as ogis's effort map draws
   its cells: DuckDB cuts each tile for the species and the view chosen alone,
-  in a few milliseconds. The cells are coloured in the atlas's classes (a factor
-  of ten apart) in steps of magma, a palette of the map's own; white where the
-  cells were fished and the species not caught; grey where it was caught with no
-  mean. The steps hold at the floor and cap the map opens with; moving them
-  spreads the colours anew, and the palette list has ogis's continuous ones too.
+  in a few milliseconds. "Measure" picks numbers or weight per hour; by
+  weight the species list holds only the taxa with a mean by weight somewhere.
+  The cells are drawn in one of two ways, chosen in "Cells as". Bubbles, the
+  default, in ColorBrewer Set1 red, as obusdash draws them: on the species' own
+  scale (the largest bubble at the 95th percentile of its cells over the whole
+  year, shared by the two halves so that a seasonal shift shows; a cell above
+  it drawn at full size with a darker edge), one size for a value across the
+  whole map, the largest spilling over its cell unless "within its cell" is
+  chosen. "Bubble area by" sets the area by the value (the default), by its
+  square root, or by its order of magnitude (a quarter of the area for each
+  tenfold step, over four): the two last for a species far denser in one sea
+  than another, such as cod, far more numerous per hour in the Baltic than in
+  the North Sea, and less so by weight (its Baltic cod are lighter). Or tiles, in the atlas's
+  classes (a factor of ten apart, in numbers or in kg) in steps of magma, a
+  palette of the map's own, on one fixed scale for every species. Either way, white where the cells were fished and the species not
+  caught; pale blue where an invertebrate was not looked for; grey where it was
+  caught with no mean; the base map where the cell was not fished in that
+  view. Under the species list, the number of cells where it was recorded (over
+  the whole year, every haul), a button that zooms to them, and "Follow the
+  species", unticked, which does so for every species chosen; a taxon recorded
+  in 25 cells or fewer has its cells ringed in blue, so that one record shows
+  at any zoom. The bubbles, the rings and the controls are drawn by the page's
+  own script, `page.js`, over ogis's layer, without changes to ogis. A Group list
+  above the species list picks what it holds: fish, or invertebrates, each in
+  three parts. The main list, with the pooled groups beside their species. The
+  rare, recorded in 20 hauls or fewer: rare by occurrence (the hauls that
+  recorded them, every survey and year, invalid hauls too), not by the numbers
+  caught. And those recorded only to genus or higher. The scale is fixed: the grid's controls that would move it (palette,
+  stretch, floor and cap, Fit to view) are hidden by a style of the page's own.
   A click gives the cell's mean and its hauls. With the 50, 100 and 200 m
   isobaths, and Natural Earth's 1:10m shoreline drawn over the cells (a land
   layer over the cells hides their parts on land, and the base map's names
-  with them; untick it to see the names). `Rscript map.R` serves it on http://127.0.0.1:8791 within seconds.
+  with them; untick it to see the names). These three are in a box of their
+  own, Reference, folded when the page opens. The page opens on the cells
+  fished, Cádiz to the Baltic. `Rscript map.R` serves it on
+  http://127.0.0.1:8791 within seconds.
   A view is an address:
-  `?atlas_species=Merluccius merluccius&atlas_view=All year · 2014 on`.
+  `?atlas_species=Merluccius merluccius&atlas_view=Q3-Q4 · 2004-2025`, with
+  `atlas_measure=weight`, `cells=tiles`, `size=sqrt` or `size=log`, `spill=0`
+  or `follow=1` where the choice is not the default.
 
 ## What it does not do
 
-- No record is corrected. The atlas re-identified misidentified species,
-  pooled 19 groups of confusable taxa (its Table 5.1), split higher taxa into
-  species and imputed lengths; none of that is done here.
-- The atlas weighs gears equally; here each survey counts once, which is the
-  same where a survey uses one gear (all but the early years of NS-IBTS and
-  BITS). `UNIT <- "Gear"` in `build.R` averages by DATRAS's gear code instead.
+- No record is corrected. The atlas re-identified misidentified species, split
+  higher taxa into species and imputed lengths; none of that is done here. Its
+  19 groups of confusable taxa (Table 5.1) are offered pooled, beside the
+  species rather than in their place.
+- The atlas weighs gears equally; here each survey counts once. A DATRAS
+  survey can hold several gears, which are pooled within it: national gears in
+  the early years of NS-IBTS and BITS, 4, 7 and 8 m beams in BTS, 3 and 6 m
+  beams in DYFS. `UNIT <- "Gear"` in `build.R` averages by DATRAS's gear code
+  instead.
