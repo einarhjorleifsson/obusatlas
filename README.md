@@ -70,9 +70,10 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   caught with no mean; the base map where the cell was not fished in that
   view. Under the species list, the number of cells where it was recorded (over
   the whole year, every haul), a button that zooms to them, and "Follow the
-  species", unticked, which does so for every species chosen. No bubble is
-  drawn with a radius under 3 pixels, so that a taxon of one record shows at
-  any zoom. The bubbles and the controls are drawn by the page's
+  species", unticked, which does so for every species chosen. Every bubble
+  gets a small added area (a radius of 1.5 pixels), so that a taxon of one
+  record shows at any zoom; added rather than a minimum size, which drew most
+  cells of a common species alike when zoomed out. The bubbles and the controls are drawn by the page's
   own script, `page.js`, over ogis's layer, without changes to ogis. A Group list
   above the species list picks what it holds: fish, or invertebrates, each in
   three parts. The main list, with the pooled groups beside their species. The

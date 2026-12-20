@@ -88,8 +88,10 @@ if (sel) {
 // width, a cell's height at 50°N, on one scale for the whole map (fitted to
 // each cell's own height it would shrink the southern bubbles, where Mercator
 // draws the cells flatter); "spills over", the default, makes it 1.7 times that.
-// No bubble is drawn smaller than MIN_R pixels, so that a taxon of one record
-// shows at any zoom. Under the
+// A small area is added to every bubble (a radius of FLOOR_R pixels), so that a
+// taxon of one record shows at any zoom: added, not a minimum, so no two values
+// are drawn the same size (a minimum drew most cells of a common species alike
+// when zoomed out). Under the
 // bubbles the cells keep their states: pale under a bubble, white where the
 // species was not caught, pale blue where an invertebrate was not looked for,
 // grey where it was caught with no mean. The bubbles are drawn over the land
@@ -98,7 +100,7 @@ if (sel) {
   const map = og.map;
   const INK = "#e41a1c", RING = "#a50f15";   // ColorBrewer Set1 red; a thin darker red edge above the scale
   const R0 = 0.5 / 360 * 512 / 2 * 0.78;   // the largest bubble's radius at zoom 0, in pixels
-  const MIN_R = 3;                          // the smallest bubble's radius, in pixels
+  const FLOOR_R = 1.5;                      // the radius of the area added to every bubble, in pixels
   const UNDER = ["case", ["!", ["has", "v"]], "#999999",
                          ["==", ["get", "v"], 0], "#ffffff",
                          ["<", ["get", "v"], 1e-4], "#c6dbef",
@@ -152,12 +154,19 @@ if (sel) {
   (swatches ?? bar)?.after(key);
 
   const fmt = v => v >= 100 ? Math.round(v).toLocaleString("en") : String(+v.toPrecision(2));
-  // the zoom may feed only a top-level interpolate, so the floor is put in each
-  // whole zoom's stop: doubling from one to the next, as two stops would
+  // a bubble's radius: its share of the largest bubble's area at that zoom, plus
+  // the floor's area. The zoom may feed only a top-level interpolate, so the
+  // floor is put in each whole zoom's stop, interpolated as MapLibre does
+  // between them (exponential, base 2), which the key repeats
+  const stop = (area, z) => Math.sqrt(FLOOR_R ** 2 + area * (R0 * (spill ? 1.7 : 1) * 2 ** z) ** 2);
   const radius = () => {
-    const f = R0 * (spill ? 1.7 : 1), r = ["sqrt", SCALES[size].expr(["get", "q"])], stops = [];
-    for (let z = 0; z <= 24; z++) stops.push(z, ["max", MIN_R, ["*", r, f * 2 ** z]]);
+    const a = SCALES[size].expr(["get", "q"]), f = R0 * (spill ? 1.7 : 1), stops = [];
+    for (let z = 0; z <= 24; z++) stops.push(z, ["sqrt", ["+", FLOOR_R ** 2, ["*", a, (f * 2 ** z) ** 2]]]);
     return ["interpolate", ["exponential", 2], ["zoom"], ...stops];
+  };
+  const radiusAt = (area, z) => {
+    const z0 = Math.min(23, Math.max(0, Math.floor(z))), t = 2 ** (z - z0) - 1;
+    return stop(area, z0) + (stop(area, z0 + 1) - stop(area, z0)) * t;
   };
   const drawKey = () => {
     const sp = document.getElementById("atlas_species").value, top = TOPS[measure()]?.[sp];
@@ -166,9 +175,8 @@ if (sel) {
     const states = sw("#f2f2f2", "under a bubble") + sw("#ffffff", "fished, not caught") +
       sw("#c6dbef", "fished, not recorded (invertebrates)") + sw("#999999", "caught, no mean");
     if (!top) { key.innerHTML = `<div class="bk-note">No mean ${measure() === "weight" ? "by weight " : ""}anywhere: no bubbles.</div>` + states; return; }
-    const r = R0 * (spill ? 1.7 : 1) * 2 ** map.getZoom();
     const S = SCALES[size], last = S.keys.length - 1;
-    const vals = S.keys.map(k => k * top), rs = S.keys.map(k => Math.min(28, Math.max(MIN_R, r * Math.sqrt(S.area(k)))));
+    const vals = S.keys.map(k => k * top), rs = S.keys.map(k => Math.min(28, radiusAt(S.area(k), map.getZoom())));
     const h = 2 * Math.max(rs[last], 4) + 2;
     let x = 4, svg = "";
     vals.forEach((v, i) => {
