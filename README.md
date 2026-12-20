@@ -92,9 +92,12 @@ between the two halves of the years.
   somewhere. Occurrence's tiles use the same seven colours for its own classes,
   and its bubbles a fixed scale, the largest where every haul caught it. The
   mean length's tiles use them for each taxon's own classes, pale for the
-  smallest. The change is drawn in a diverging palette of its own (ColorBrewer
-  PiYG, colour-blind safe, its palest steps left out so that no class reads as
-  white, and a pale yellow for about the same), and the popup gives both means.
+  smallest. The change is drawn in a diverging palette of its own, blue for
+  less, red for more and white for about the same (ColorBrewer RdBu, three
+  steps a side, colour-blind safe); white being taken, its cells fished and not
+  caught are a light grey, and an invertebrate's cells not looked for a pale
+  yellow rather than the pale blue, which would read as less. The popup gives
+  both means.
   The mean length and the change are drawn as tiles only.
   The cells are drawn in one of two ways, chosen in "Cells as". Bubbles, the
   default, in ColorBrewer Set1 red, as obusdash draws them: on the species' own

@@ -62,20 +62,23 @@ NO_NUMBER <- "#999999"   # ogis's colour for a cell with no value
 # length (each taxon's own classes) and the change, each class drawn in the
 # seven steps at a value in the middle of its step's band (BAND_V); the legend
 # reads them as shares, lengths or changes (page.js). The change is drawn in a
-# diverging palette of its own, ColorBrewer's PiYG (colour-blind safe), its
-# palest steps left out so that no class reads as a cell fished and not caught,
-# and a pale yellow for about the same
+# diverging palette of its own, blue for less, red for more and white for about
+# the same: ColorBrewer's RdBu, three steps a side (colour-blind safe). White
+# being taken, its cells fished and not caught are a light grey, and an
+# invertebrate's cells not looked for a pale yellow rather than the pale blue,
+# which would read as less
 OCC_CLASSES <- meta$occ_classes
 CLASS_SETS <- list(occurrence = meta$occ_classes, length = meta$len_classes, change = meta$change_classes)
 BAND_V <- 10^c(-2.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.5)
-CHANGE_COLOURS <- c("#8e0152", "#c51b7d", "#e9a3c9", "#ffeda0", "#a1d76a", "#4d9221", "#276419")
+CHANGE_COLOURS <- c("#053061", "#2166ac", "#92c5de", "#ffffff", "#f4a582", "#b2182b", "#67001f")
+CHANGE_STATES <- c("#d4d4d4", "#efe3a8")   # fished, not caught; fished, not recorded (invertebrates)
 CHANGE_LABELS <- c(paste0("caught ", SPANS[["before"]], " only"), "down 3x or more", "down 1.5-3x",
                    "about the same", "up 1.5-3x", "up 3x or more", paste0("caught ", SPANS[["after"]], " only"))
 stopifnot(all(lengths(CLASS_SETS) == length(meta$classes)), length(BAND_V) == length(meta$classes),
           !anyDuplicated(c(meta$classes, unlist(CLASS_SETS))))
 change_palette <- list(
-  id = "atlas-change", label = "change (PiYG)", source = "ColorBrewer",
-  colors = rep(c(unname(CLASS_COLOURS[1:2]), CHANGE_COLOURS), DECADES * K), use = "grid"
+  id = "atlas-change", label = "change (RdBu)", source = "ColorBrewer",
+  colors = rep(c(CHANGE_STATES, CHANGE_COLOURS), DECADES * K), use = "grid"
 )
 # Drawn as tiles only: a bubble's area says nothing of a length or a change
 TILES_ONLY <- c("length", "change")
@@ -370,8 +373,9 @@ texts <- list(
     "Change: numbers per hour in ", SPANS[["after"]], " against ", SPANS[["before"]], ", by the same steps",
     " within each half. A survey enters a cell only where it fished it in at least ", meta$min_years,
     " years of each half, so that a change is never one survey's catch against another's; the cell's",
-    " change is the mean of those surveys in the later half against their mean in the earlier. A cell",
-    " caught in, but not compared, is grey. A change in a survey's gear, area or recording within its",
+    " change is the mean of those surveys in the later half against their mean in the earlier: blue is less,",
+    " red more, white about the same. A cell fished and never caught is light grey, an invertebrate's cell",
+    " not looked for pale yellow, and a cell caught in, but not compared, grey. A change in a survey's gear, area or recording within its",
     " years is not seen here, and a cell of few hauls changes by chance: the popup gives both means and",
     " the hauls."),
   about_5 = paste0(
@@ -428,7 +432,9 @@ m <- og_map(
       "const CLASSES = ", jsonlite::toJSON(meta$classes), ";\n",
       "const BANDS = ", jsonlite::toJSON(list(
         v = BAND_V, sets = CLASS_SETS, occ = OCC_CLASSES, change = CHANGE_LABELS,
-        colours = list(atlas = unname(CLASS_COLOURS[meta$classes]), change = CHANGE_COLOURS),
+        colours = list(atlas = unname(CLASS_COLOURS[meta$classes]), change = CHANGE_COLOURS,
+                       states = list(atlas = unname(CLASS_COLOURS[1:2]), change = CHANGE_STATES),
+                       state_names = names(CLASS_COLOURS[1:2])),
         len = meta$len_breaks, spans = as.list(SPANS), tiles_only = TILES_ONLY, min_years = jsonlite::unbox(meta$min_years),
         measures = names(MEASURES)), digits = NA, auto_unbox = FALSE), ";\n",
       "const FISHED_BY = ", jsonlite::toJSON(FISHED_BY, auto_unbox = TRUE), ";\n",

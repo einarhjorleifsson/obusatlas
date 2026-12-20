@@ -72,8 +72,8 @@ if (sel) {
 
 // The legend by measure: by weight, the classes in kilograms; as occurrence,
 // shares of hauls; by length, the taxon's own classes in cm; as a change, the
-// change's classes in its own colours (BANDS, map.R); and the unit under the
-// bar. ogis writes them after this script has run and again on its own events,
+// change's classes in its own colours, with its own for the cells fished and
+// not caught or not looked for (BANDS, map.R); and the unit under the bar. ogis writes them after this script has run and again on its own events,
 // so the layer's box is watched; a label is set only where it differs, which
 // ends the round its own change starts. A swatch's colour is set beside it,
 // which the watch does not see.
@@ -105,8 +105,9 @@ if (sel) {
       const d = el.dataset.t, i = CLASSES.indexOf(d.split(" ")[0]);
       const t = i >= 0 && labels ? labels[i] : i >= 0 && ms === "weight" ? kg(d) : NO_MEAN[ms] && d === "caught, no mean" ? NO_MEAN[ms] : d;
       if (el.textContent !== t) el.textContent = t;
-      const sw = el.previousElementSibling;
-      if (i >= 0 && sw && sw.dataset.c !== colours[i]) { sw.dataset.c = colours[i]; sw.style.background = colours[i]; }
+      const si = BANDS.colours.state_names.indexOf(d), sw = el.previousElementSibling;
+      const c = i >= 0 ? colours[i] : si >= 0 ? BANDS.colours.states[ms === "change" ? "change" : "atlas"][si] : null;
+      if (c && sw && sw.dataset.c !== c) { sw.dataset.c = c; sw.style.background = c; }
     }
     // the unit, the longest one written there first ("Numbers per hour" begins two others)
     const unit = document.getElementById("unitlab");
