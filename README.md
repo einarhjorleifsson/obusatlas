@@ -80,7 +80,9 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   recorded them, every survey and year, invalid hauls too), not by the numbers
   caught. And those recorded only to genus or higher. The scale is fixed: the grid's controls that would move it (palette,
   stretch, floor and cap, Fit to view) are hidden by a style of the page's own.
-  A click gives the cell's mean and its hauls. With the 50, 100 and 200 m
+  A click gives the cell's mean and its hauls, and who fished it: each survey's
+  countries and their hauls in the view, which is where an invertebrate's pale
+  blue comes from (in NS-IBTS, only England records the benthos in full). With the 50, 100 and 200 m
   isobaths, and Natural Earth's 1:10m shoreline in grey over the cells (a land
   layer over the cells hides their parts on land, and the base map's names
   with them; untick it to see the names). These three are in a box of their

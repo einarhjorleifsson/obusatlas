@@ -187,6 +187,18 @@ units_by_cell <- haul_views |>
   group_by(season, period, cell_lon, cell_lat) |>
   summarise(units = paste0(unit, " (", n, ")", collapse = ", "), .groups = "drop")
 fished <- left_join(fished, units_by_cell, by = c("season", "period", "cell_lon", "cell_lat"))
+# Who fished each cell, for its popup: each survey's countries and their hauls
+# (every haul, invalid ones too, as n_hauls_all), the most hauls first
+fished_by <- haul_views |>
+  count(season = season_v, period, cell_lon, cell_lat, Survey, Country) |>
+  collect() |>
+  arrange(desc(n), Country) |>
+  group_by(season, period, cell_lon, cell_lat, Survey) |>
+  summarise(countries = paste(Country, n, collapse = ", "), n = sum(n), .groups = "drop") |>
+  arrange(desc(n), Survey) |>
+  group_by(season, period, cell_lon, cell_lat) |>
+  summarise(fished_by = paste0(Survey, ": ", countries, collapse = "; "), .groups = "drop")
+fished <- left_join(fished, fished_by, by = c("season", "period", "cell_lon", "cell_lat"))
 say("%d hauls, %d cells fished in some view", hh |> count() |> pull(), n_distinct(paste(fished$cell_lon, fished$cell_lat)))
 
 # The fish and invertebrate taxa with a record in these hauls, each with its

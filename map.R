@@ -114,6 +114,13 @@ WEIGHED_TAXA <- sort(unique(TOPS$latin[TOPS$measure == "weight"]))
 EXTENT <- DBI::dbGetQuery(con, "SELECT min(cell_lon) AS lon0, min(cell_lat) AS lat0, max(cell_lon) AS lon1,
                                        max(cell_lat) AS lat1 FROM fished")
 BOUNDS <- round(c(EXTENT$lon0, EXTENT$lat0, EXTENT$lon1, EXTENT$lat1) + c(-1, -1, 1, 1) * meta$cell[c(1, 2, 1, 2)] / 2, 3)
+# Who fished each cell, by view: each survey's countries and their hauls, for
+# the cell's popup (page.js)
+FISHED_BY <- arrow::read_parquet(file.path(dir, "fished.parquet"),
+                                 col_select = c("season", "period", "cell_lon", "cell_lat", "fished_by"))
+FISHED_BY <- lapply(split(FISHED_BY, paste(FISHED_BY$season, FISHED_BY$period, sep = " \u00b7 ")),
+                    function(d) as.list(setNames(d$fished_by, paste0(d$cell_lon, ",", d$cell_lat))))
+stopifnot(setequal(names(FISHED_BY), VIEWS))
 # Where each taxon was recorded over the whole year (every haul): its number of
 # cells and their extent, for the page's "zoom to its records" and its rings
 FOUND <- DBI::dbGetQuery(con, sprintf(
@@ -339,6 +346,8 @@ m <- og_map(
       "const WEIGHED = new Set(", jsonlite::toJSON(WEIGHED_TAXA), ");\n",
       "const FOUND = ", jsonlite::toJSON(setNames(lapply(seq_len(nrow(FOUND)), function(i) unlist(FOUND[i, -1])),
                                                   FOUND$latin), digits = NA), ";\n",
+      "const CELL = ", jsonlite::toJSON(meta$cell), ";\n",
+      "const FISHED_BY = ", jsonlite::toJSON(FISHED_BY, auto_unbox = TRUE), ";\n",
       # the static page's tiles, made in the browser by map.R's rules (export_static.R)
       if (STATIC) paste0(
         "const START = ", jsonlite::toJSON(START, auto_unbox = TRUE), ";\n",
@@ -350,6 +359,7 @@ m <- og_map(
       ".row:has(> #palette), .row:has(> #stretch), .row.range:has(#lo), .dual-vals, .row:has(> #fit), #novalue",
       "{ display: none; }",
       "#bubble-key { margin: 6px 0 2px; font-size: 12px; }",
+      ".fished-by { margin-top: 5px; padding-top: 4px; border-top: 1px solid #e0e0e0; font-size: 11px; color: #444; }",
       "#atlas-records { font-size: 12px; color: #444; margin: 2px 0 4px; }",
       "#atlas-records button { font-size: 12px; margin-left: 6px; }",
       "#bubble-key svg { display: block; overflow: visible; }",

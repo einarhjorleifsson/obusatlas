@@ -288,3 +288,29 @@ if (sel) {
   apply();
   writeAddress();
 })();
+
+// Who fished the cell --------------------------------------------------------
+// Under the cell's popup, each survey's countries and their hauls in the view
+// (every haul, invalid ones too, as "hauls in all"), the most hauls first: the
+// "not looked for" of an invertebrate is a survey and country that never
+// reported it. ogis opens the popup in its own click handler, registered
+// before this script runs, so it is open by the time this one is called.
+(() => {
+  const map = og.map;
+  if (!map || typeof FISHED_BY === "undefined") return;
+  const centre = (x, s) => Math.floor(x / s) * s + s / 2;
+  map.on("click", e => {
+    if (e.originalEvent.featureShown || !map.getLayer("atlas")) return;
+    if (!map.queryRenderedFeatures(e.point, { layers: ["atlas"] }).length) return;
+    const box = map.getContainer().querySelector(".maplibregl-popup-content");
+    if (!box || box.querySelector(".fished-by")) return;
+    const view = document.getElementById("atlas_view")?.value;
+    const by = FISHED_BY[view]?.[`${centre(e.lngLat.lng, CELL[0])},${centre(e.lngLat.lat, CELL[1])}`];
+    if (!by) return;
+    const d = document.createElement("div");
+    d.className = "fished-by";
+    d.append("Fished by (survey: country and hauls)");
+    for (const line of by.split("; ")) d.append(document.createElement("br"), line);
+    box.append(d);
+  });
+})();
