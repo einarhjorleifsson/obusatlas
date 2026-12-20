@@ -58,11 +58,12 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   year, shared by the two halves so that a seasonal shift shows; a cell above
   it drawn at full size with a darker edge), one size for a value across the
   whole map, the largest spilling over its cell unless "within its cell" is
-  chosen. "Bubble area by" sets the area by the value (the default), by its
-  square root, or by its order of magnitude (a quarter of the area for each
-  tenfold step, over four): the two last for a species far denser in one sea
-  than another, such as cod, far more numerous per hour in the Baltic than in
-  the North Sea, and less so by weight (its Baltic cod are lighter). Or tiles, in the atlas's
+  chosen. "Bubble area by" sets the area by the square root of the value (the
+  default), by the value itself, or by its order of magnitude (a quarter of the
+  area for each tenfold step, over four). The square root keeps a species far
+  denser in one sea than another readable in both: cod, far more numerous per
+  hour in the Baltic than in the North Sea, and less so by weight (its Baltic
+  cod are lighter). Or tiles, in the atlas's
   classes (a factor of ten apart, in numbers or in kg) in steps of magma, a
   palette of the map's own, on one fixed scale for every species. Either way, white where the cells were fished and the species not
   caught; pale blue where an invertebrate was not looked for; grey where it was
@@ -80,7 +81,7 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   caught. And those recorded only to genus or higher. The scale is fixed: the grid's controls that would move it (palette,
   stretch, floor and cap, Fit to view) are hidden by a style of the page's own.
   A click gives the cell's mean and its hauls. With the 50, 100 and 200 m
-  isobaths, and Natural Earth's 1:10m shoreline drawn over the cells (a land
+  isobaths, and Natural Earth's 1:10m shoreline in grey over the cells (a land
   layer over the cells hides their parts on land, and the base map's names
   with them; untick it to see the names). These three are in a box of their
   own, Reference, folded when the page opens. The page opens on the cells
@@ -88,8 +89,40 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   http://127.0.0.1:8791 within seconds.
   A view is an address:
   `?atlas_species=Merluccius merluccius&atlas_view=Q3-Q4 · 2004-2025`, with
-  `atlas_measure=weight`, `cells=tiles`, `size=sqrt` or `size=log`, `spill=0`
+  `atlas_measure=weight`, `cells=tiles`, `size=numbers` or `size=log`, `spill=0`
   or `follow=1` where the choice is not the default.
+
+## The static page
+
+The same map with no R and no server, for GitHub Pages. `export_static.R`
+writes it to `static/` (about 30 MB, in seconds, after `build.R` and
+`depth.R`), with ogis's `og_bundle()`. ogis bundles a grid layer only from rows
+it can add up in the browser, and the atlas's means cannot be added up. So the
+atlas layer goes in with one token row, which keeps its controls, legend and
+popups, and `static.js` makes its tiles in the browser, by the rules of
+`map.R`'s SQL, from a file per taxon beside the page (`static/atlas/`).
+Checked against the served map on seven cases (fish and invertebrates,
+numbers and weight, the three views, a pooled group, a genus in one cell),
+every cell agrees. A page opened from disk cannot fetch its files: serve it,
+
+```
+LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 Rscript export_static.R
+cd static && python3 -m http.server 8792
+```
+
+It is published as obusdash's static page is, from a release rather than from
+git. While the atlas is experimental there is one release, `data-dev`, and each
+upload overwrites it:
+
+```
+Rscript release_static.R                     # static/ to release/static-site.tar.gz
+LC_ALL=en_US.UTF-8 Rscript upload_release.R  # attach it to data-dev (R's GitHub credential)
+```
+
+`upload_release.R` prints the line that starts `.github/workflows/pages.yml`,
+which downloads the archive and deploys it as it is: nothing is built on
+GitHub, and a push alone does not publish. In the repository's settings, Pages
+takes its source from GitHub Actions.
 
 ## What it does not do
 

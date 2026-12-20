@@ -1,0 +1,57 @@
+# Publish the static atlas page on GitHub Pages.
+#
+# The page is not in git. export_static.R writes it, release_static.R packs it
+# as static-site.tar.gz, and upload_release.R attaches that to the release that
+# DATA_RELEASE names. This downloads the archive and deploys it as it is:
+# nothing is built here, so no R or Quarto. Started by hand after an upload
+# (upload_release.R prints the line, or the Actions tab), not by a push: the
+# page changes only with a new archive. In the repository's settings, Pages
+# must take its source from GitHub Actions.
+
+name: Publish the static atlas
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the page from the release that DATA_RELEASE names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(tr -d '[:space:]' < DATA_RELEASE)
+          echo "Release: $tag"
+          gh release download "$tag" --pattern static-site.tar.gz --dir "$RUNNER_TEMP"
+          mkdir site
+          tar -xzf "$RUNNER_TEMP/static-site.tar.gz" -C site
+          test -f site/index.html
+          test -f site/atlas/cells.json
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

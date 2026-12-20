@@ -3,6 +3,9 @@
 #   Rscript map.R            serves the map on http://127.0.0.1:8791 until stopped
 #   source("map.R"); m       in R: `m` is the og_map, printed it opens
 #
+# export_static.R sources it with STATIC set to TRUE: the same map, written as
+# a static page, its tiles made in the browser by static.js, and not served.
+#
 # Reads data/ (build.R, depth.R). The cells are a grid layer, as ogis's effort
 # map draws its cells: DuckDB cuts each tile as the page asks for it, of the
 # species and the view chosen alone. Every view is precomputed, because the
@@ -16,6 +19,7 @@ suppressPackageStartupMessages({
 
 dir  <- Sys.getenv("OBUSATLAS_DATA", "data")
 meta <- readRDS(file.path(dir, "meta.rds"))
+STATIC <- isTRUE(get0("STATIC", ifnotfound = FALSE))
 
 SEASONS <- c("All year", names(meta$halves))
 PERIOD <- paste(meta$years, collapse = "-")
@@ -315,7 +319,7 @@ m <- og_map(
     info = "The atlas's isobaths, from the GEBCO 2026 grid averaged to 1 arc-minute; rings shorter than about 5 km left out."
   ) |>
   og_line(
-    data = shore, colour = "#1f1f1f", linewidth = 1, opacity = 1, name = "Shoreline", id = "shore", popup = FALSE,
+    data = shore, colour = "#8a8a8a", linewidth = 0.8, opacity = 1, name = "Shoreline", id = "shore", popup = FALSE,
     section = "Reference",
     info = "Natural Earth's 1:10m coastline (public domain), drawn over the cells."
   ) |>
@@ -335,6 +339,11 @@ m <- og_map(
       "const WEIGHED = new Set(", jsonlite::toJSON(WEIGHED_TAXA), ");\n",
       "const FOUND = ", jsonlite::toJSON(setNames(lapply(seq_len(nrow(FOUND)), function(i) unlist(FOUND[i, -1])),
                                                   FOUND$latin), digits = NA), ";\n",
+      # the static page's tiles, made in the browser by map.R's rules (export_static.R)
+      if (STATIC) paste0(
+        "const START = ", jsonlite::toJSON(START, auto_unbox = TRUE), ";\n",
+        "const NOT_RECORDED = ", sprintf("%.10g", NOT_RECORDED), ";\n",
+        paste(readLines("static.js", encoding = "UTF-8"), collapse = "\n"), "\n"),
       paste(readLines("page.js", encoding = "UTF-8"), collapse = "\n")
     ),
     css = paste(
@@ -350,6 +359,6 @@ m <- og_map(
     )
   )
 
-if (!interactive()) {
+if (!interactive() && !STATIC) {
   og_serve(m, port = 8791, open = FALSE, wait = TRUE)
 }

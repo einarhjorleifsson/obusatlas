@@ -80,11 +80,11 @@ if (sel) {
 // As obusdash draws them: the area of a bubble by the cell's mean per hour,
 // zero at zero, the largest bubble at the species' own scale (TOPS: the 95th
 // percentile of its cell means over the whole year), a cell above it drawn at
-// full size with a thin darker edge. "Bubble area by" offers two compressed scales
-// beside it, for a species far denser in one sea than another (cod: the Baltic
-// about twenty times the North Sea per hour): the square root of the numbers,
-// and their order of magnitude (each tenfold step below the largest a quarter
-// of its area, over four steps). The largest bubble's diameter is 0.78 of a cell's
+// full size with a thin darker edge. "Bubble area by" is by default the square
+// root of the catch, which keeps a species far denser in one sea than another
+// readable in both (cod: the Baltic about twenty times the North Sea per hour);
+// the catch itself, and its order of magnitude (each tenfold step below the
+// largest a quarter of its area, over four steps), are the alternatives. The largest bubble's diameter is 0.78 of a cell's
 // width, a cell's height at 50°N, on one scale for the whole map (fitted to
 // each cell's own height it would shrink the southern bubbles, where Mercator
 // draws the cells flatter); "spills over", the default, makes it 1.7 times that. Under the
@@ -115,7 +115,7 @@ if (sel) {
            expr: q => ["max", 0.02, ["/", ["+", ["log10", q], 4], 4]],
            keys: [1e-3, 1e-2, 1e-1, 1], text: "the order of magnitude of the catch per hour (a quarter of the area for each tenfold step; below a ten-thousandth of the largest, the smallest size)" },
   };
-  let size = SCALES[q0.get("size")] ? q0.get("size") : "numbers";
+  let size = SCALES[q0.get("size")] ? q0.get("size") : "sqrt";
 
   // the controls, after the season's
   const vrow = document.getElementById("atlas_view")?.parentElement;
@@ -267,7 +267,7 @@ if (sel) {
       const u = new URL(url ?? location.href, location.href);
       if (style === "tiles") u.searchParams.set("cells", "tiles"); else u.searchParams.delete("cells");
       if (style === "bubbles" && !spill) u.searchParams.set("spill", "0"); else u.searchParams.delete("spill");
-      if (style === "bubbles" && size !== "numbers") u.searchParams.set("size", size); else u.searchParams.delete("size");
+      if (style === "bubbles" && size !== "sqrt") u.searchParams.set("size", size); else u.searchParams.delete("size");
       if (follow) u.searchParams.set("follow", "1"); else u.searchParams.delete("follow");
       url = u.pathname + u.search + u.hash;
     } catch (e) { /* the address as ogis wrote it */ }

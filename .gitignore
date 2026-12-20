@@ -5,3 +5,8 @@
 
 # Built by build.R and depth.R (about two minutes), not kept
 data/
+
+# The static page (export_static.R) and its packed archive (release_static.R):
+# published as a release, not kept in git
+static/
+release/
