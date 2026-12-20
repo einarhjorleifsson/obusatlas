@@ -97,6 +97,8 @@ by_hand <- function(sp, aphia, group, measure, lon, lat, season, period) {
     summarise(rate = if (anyNA(.data[[col]])) NA_real_ else sum(.data[[col]]) / k,
               present = any(present %in% TRUE), .groups = "drop") |>
     mutate(rate_ok = DataType %in% "C" | coalesce(HaulDuration > 0, FALSE))
+  # occurrence: caught or not, in the hauls with a rate
+  if (measure == "occurrence") catch <- mutate(catch, rate = if_else(rate_ok, as.numeric(present), NA_real_))
   # step 1: mean over the hauls with a known rate, by year, season and survey;
   # none where it was caught only in hauls that gave no number (obus's rule:
   # caught and not counted is not caught at zero)

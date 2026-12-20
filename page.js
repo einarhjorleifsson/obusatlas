@@ -9,7 +9,7 @@
 // chosen, to the first of its group's that has one.
 const sel = document.getElementById("atlas_species");
 const measureSel = document.getElementById("atlas_measure");
-const measure = () => measureSel?.value === "weight" ? "weight" : "numbers";
+const measure = () => ["weight", "occurrence"].includes(measureSel?.value) ? measureSel.value : "numbers";
 if (sel) {
   const byValue = new Map([...sel.options].map(o => [o.value, o]));
   const groupsFor = m => SECTIONS.map(([label, values]) =>
@@ -48,7 +48,8 @@ if (sel) {
   measureSel?.addEventListener("change", () => regroup(groups[+pick.value]?.[0]));
 }
 
-// By weight, the legend's classes in kilograms and the unit under the bar.
+// By weight, the legend's classes in kilograms and the unit under the bar; as
+// occurrence, the classes as shares of hauls (OCC, map.R) and its own unit.
 // ogis writes both after this script has run and again on its own events, so
 // the layer's box is watched; a label is set only where it differs, which ends
 // the round its own change starts.
@@ -59,16 +60,24 @@ if (sel) {
     if (!m) return t;
     return m[1] === "rare" ? "under 0.1 kg" : m[2].replace(" on", " kg on").replace(/(\d)$/, "$1 kg");
   };
+  const share = t => {
+    const i = CLASSES.indexOf(t.split(" ")[0]);
+    return i < 0 ? t : OCC.classes[i];
+  };
+  const UNITS = { numbers: "Numbers per hour", weight: "Kilograms per hour", occurrence: "Share of hauls that caught it" };
   const relabel = () => {
-    const w = measure() === "weight";
+    const ms = measure();
+    // as occurrence the bar's end numbers, ogis's per-hour scale, are hidden (map.R's css)
+    document.body.classList.toggle("atlas-occ", ms === "occurrence");
     for (const el of document.querySelectorAll("#atlas-legend span[data-t]")) {
-      const t = w ? kg(el.dataset.t) : el.dataset.t;
+      const t = ms === "occurrence" ? share(el.dataset.t) : ms === "weight" ? kg(el.dataset.t) : el.dataset.t;
       if (el.textContent !== t) el.textContent = t;
     }
     const unit = document.getElementById("unitlab");
     if (unit) {
-      const [from, to] = w ? ["Numbers per hour", "Kilograms per hour"] : ["Kilograms per hour", "Numbers per hour"];
-      if (unit.textContent.includes(from)) unit.textContent = unit.textContent.replace(from, to);
+      for (const u of Object.values(UNITS)) {
+        if (u !== UNITS[ms] && unit.textContent.includes(u)) unit.textContent = unit.textContent.replace(u, UNITS[ms]);
+      }
     }
   };
   new MutationObserver(relabel).observe(box, { childList: true, characterData: true, subtree: true });
@@ -84,7 +93,10 @@ if (sel) {
 // root of the catch, which keeps a species far denser in one sea than another
 // readable in both (cod: the Baltic about twenty times the North Sea per hour);
 // the catch itself, and its order of magnitude (each tenfold step below the
-// largest a quarter of its area, over four steps), are the alternatives. The largest bubble's diameter is 0.78 of a cell's
+// largest a quarter of its area, over four steps), are the alternatives. For
+// the probability of capture, a share from 0 to 1, the default is the share
+// itself. A choice made in the list, or given in the address, holds whatever
+// the measure. The largest bubble's diameter is 0.78 of a cell's
 // width, a cell's height at 50°N, on one scale for the whole map (fitted to
 // each cell's own height it would shrink the southern bubbles, where Mercator
 // draws the cells flatter); "spills over", the default, makes it 1.7 times that.
@@ -105,8 +117,12 @@ if (sel) {
                          ["==", ["get", "v"], 0], "#ffffff",
                          ["<", ["get", "v"], 1e-4], "#c6dbef",
                          "#f2f2f2"];
-  // bubbles that spill over unless the address says otherwise (cells=tiles, spill=0)
-  const q0 = new URLSearchParams(location.search);
+  // bubbles that spill over unless the address says otherwise (cells=tiles, spill=0).
+  // ogis rewrites the address before this script runs and drops the page's own
+  // settings, so they are read from the address the page was opened with (or
+  // reloaded at), which the browser keeps; writeAddress() below puts them back
+  const opened = performance.getEntriesByType("navigation")[0]?.name;
+  const q0 = new URLSearchParams(opened ? new URL(opened).search : location.search);
   let style = q0.get("cells") === "tiles" ? "tiles" : "bubbles";
   let spill = q0.get("spill") !== "0";
   // the bubble's area as a share of the largest, from the cell's share q of the
@@ -120,7 +136,9 @@ if (sel) {
            expr: q => ["max", 0.02, ["/", ["+", ["log10", q], 4], 4]],
            keys: [1e-3, 1e-2, 1e-1, 1], text: "the order of magnitude of the catch per hour (a quarter of the area for each tenfold step; below a ten-thousandth of the largest, the smallest size)" },
   };
-  let size = SCALES[q0.get("size")] ? q0.get("size") : "sqrt";
+  let chosen = SCALES[q0.get("size")] ? q0.get("size") : null;
+  const defaultSize = () => measure() === "occurrence" ? "numbers" : "sqrt";
+  const size = () => chosen ?? defaultSize();
 
   // the controls, after the season's
   const vrow = document.getElementById("atlas_view")?.parentElement;
@@ -144,7 +162,7 @@ if (sel) {
   vrow.after(cellsRow, sizeRow, spillRow);
   cellsSel.value = style;
   spillSel.value = spill ? "1" : "0";
-  sizeSel.value = size;
+  sizeSel.value = size();
 
   // the key, in place of the classes' bar and swatches
   const key = document.createElement("div");
@@ -160,7 +178,7 @@ if (sel) {
   // between them (exponential, base 2), which the key repeats
   const stop = (area, z) => Math.sqrt(FLOOR_R ** 2 + area * (R0 * (spill ? 1.7 : 1) * 2 ** z) ** 2);
   const radius = () => {
-    const a = SCALES[size].expr(["get", "q"]), f = R0 * (spill ? 1.7 : 1), stops = [];
+    const a = SCALES[size()].expr(["get", "q"]), f = R0 * (spill ? 1.7 : 1), stops = [];
     for (let z = 0; z <= 24; z++) stops.push(z, ["sqrt", ["+", FLOOR_R ** 2, ["*", a, (f * 2 ** z) ** 2]]]);
     return ["interpolate", ["exponential", 2], ["zoom"], ...stops];
   };
@@ -171,24 +189,29 @@ if (sel) {
   const drawKey = () => {
     const sp = document.getElementById("atlas_species").value, top = TOPS[measure()]?.[sp];
     const per = measure() === "weight" ? "kg per hour" : "per hour";
+    // occurrence: shares of hauls, on a fixed scale, nothing above its top
+    const occ = measure() === "occurrence", label = v => occ ? `${+(v * 100).toPrecision(2)}%` : fmt(v);
     const sw = (c, t) => `<div><span class="sw" style="background:${c}"></span>${t}</div>`;
     const states = sw("#f2f2f2", "under a bubble") + sw("#ffffff", "fished, not caught") +
       sw("#c6dbef", "fished, not recorded (invertebrates)") + sw("#999999", "caught, no mean");
-    if (!top) { key.innerHTML = `<div class="bk-note">No mean ${measure() === "weight" ? "by weight " : ""}anywhere: no bubbles.</div>` + states; return; }
-    const S = SCALES[size], last = S.keys.length - 1;
+    if (!top) { key.innerHTML = `<div class="bk-note">${occ ? "Caught in none of the hauls averaged" : `No mean ${measure() === "weight" ? "by weight " : ""}anywhere`}: no bubbles.</div>` + states; return; }
+    const S = SCALES[size()], last = S.keys.length - 1;
     const vals = S.keys.map(k => k * top), rs = S.keys.map(k => Math.min(28, radiusAt(S.area(k), map.getZoom())));
     const h = 2 * Math.max(rs[last], 4) + 2;
     let x = 4, svg = "";
     vals.forEach((v, i) => {
       const ri = rs[i];
-      svg += `<circle cx="${x + ri}" cy="${h / 2}" r="${ri}" fill="${INK}" fill-opacity="0.85" stroke="${i === last ? RING : "#fff"}" stroke-width="${i === last ? 1 : 0.5}"/>` +
-             `<text x="${x + 2 * ri + 3}" y="${h / 2 + 4}" font-size="11">${i === last ? "≥ " : ""}${fmt(v)}</text>`;
-      x += 2 * ri + 10 + 6.2 * (fmt(v).length + (i === last ? 2 : 0));
+      const edge = i === last && !occ;
+      svg += `<circle cx="${x + ri}" cy="${h / 2}" r="${ri}" fill="${INK}" fill-opacity="0.85" stroke="${edge ? RING : "#fff"}" stroke-width="${edge ? 1 : 0.5}"/>` +
+             `<text x="${x + 2 * ri + 3}" y="${h / 2 + 4}" font-size="11">${edge ? "≥ " : ""}${label(v)}</text>`;
+      x += 2 * ri + 10 + 6.2 * (label(v).length + (edge ? 2 : 0));
     });
     // drawn to its own width, shrunk to the sidebar's if wider
     key.innerHTML = `<svg width="${x}" height="${h}" viewBox="0 0 ${x} ${h}" style="max-width:100%;height:auto">${svg}</svg>` +
-      `<div class="bk-note">Bubble area by ${S.text}, on this species' scale: the largest at ${fmt(top)} ${per}, ` +
-      `the 95th percentile of its cells over the whole year; a darker edge, above it. Bubbles grow with the zoom.</div>` + states;
+      (occ ? `<div class="bk-note">Bubble area by ${S.text.replace("the catch per hour", "the share of hauls that caught it")}, ` +
+             `on a fixed scale: the largest where every haul caught it. Bubbles grow with the zoom.</div>`
+           : `<div class="bk-note">Bubble area by ${S.text}, on this species' scale: the largest at ${fmt(top)} ${per}, ` +
+             `the 95th percentile of its cells over the whole year; a darker edge, above it. Bubbles grow with the zoom.</div>`) + states;
   };
 
   // Where the taxon was recorded: its number of cells over the whole year,
@@ -257,6 +280,7 @@ if (sel) {
     }
     spillRow.style.display = style === "bubbles" ? "" : "none";
     sizeRow.style.display = style === "bubbles" ? "" : "none";
+    sizeSel.value = size();
     key.style.display = style === "bubbles" ? "" : "none";
     if (swatches) swatches.style.display = style === "bubbles" ? "none" : "";
     if (bar) bar.style.display = style === "bubbles" ? "none" : "";
@@ -270,7 +294,7 @@ if (sel) {
       const u = new URL(url ?? location.href, location.href);
       if (style === "tiles") u.searchParams.set("cells", "tiles"); else u.searchParams.delete("cells");
       if (style === "bubbles" && !spill) u.searchParams.set("spill", "0"); else u.searchParams.delete("spill");
-      if (style === "bubbles" && size !== "sqrt") u.searchParams.set("size", size); else u.searchParams.delete("size");
+      if (style === "bubbles" && chosen) u.searchParams.set("size", chosen); else u.searchParams.delete("size");
       if (follow) u.searchParams.set("follow", "1"); else u.searchParams.delete("follow");
       url = u.pathname + u.search + u.hash;
     } catch (e) { /* the address as ogis wrote it */ }
@@ -280,7 +304,11 @@ if (sel) {
 
   cellsSel.addEventListener("change", () => { style = cellsSel.value; apply(); writeAddress(); });
   spillSel.addEventListener("change", () => { spill = spillSel.value === "1"; apply(); writeAddress(); });
-  sizeSel.addEventListener("change", () => { size = sizeSel.value; apply(); writeAddress(); });
+  sizeSel.addEventListener("change", () => {
+    chosen = sizeSel.value === defaultSize() ? null : sizeSel.value;
+    apply();
+    writeAddress();
+  });
   document.getElementById("atlas_species").addEventListener("change", () => { apply(); if (follow) zoomToRecords(); });
   document.getElementById("atlas")?.addEventListener("change", apply);
   measureSel?.addEventListener("change", apply);
@@ -307,6 +335,12 @@ if (sel) {
     if (!map.queryRenderedFeatures(e.point, { layers: ["atlas"] }).length) return;
     const box = map.getContainer().querySelector(".maplibregl-popup-content");
     if (!box || box.querySelector(".fished-by")) return;
+    // as occurrence, the mean on the first line as a share of hauls
+    const c = map.queryRenderedFeatures(e.point, { layers: ["atlas"] })[0]?.properties.cpue, first = box.querySelector("b");
+    if (measure() === "occurrence" && typeof c === "number" && first?.nextSibling) {
+      first.textContent = `${+(c * 100).toPrecision(2)}%`;
+      first.nextSibling.textContent = " of hauls caught it, the atlas's mean";
+    }
     const view = document.getElementById("atlas_view")?.value;
     const by = FISHED_BY[view]?.[`${centre(e.lngLat.lng, CELL[0])},${centre(e.lngLat.lat, CELL[1])}`];
     if (!by) return;

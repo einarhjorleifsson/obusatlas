@@ -10,8 +10,9 @@
 //                          averaged (h), every haul (a) and surveys (u);
 //   atlas/t/<taxon>.json   by view, the hauls that caught the taxon (p), and
 //                          by measure its means (c; null where caught with no
-//                          mean), hauls (h) and surveys (u) averaged.
-// A cell is an index into cells.json's lon and lat. map.R puts START and
+//                          mean), hauls (h) and surveys (u) averaged; for
+//                          occurrence, each mean's class too (k, into OCC).
+// A cell is an index into cells.json's lon and lat. map.R puts START, OCC and
 // NOT_RECORDED in front of this script, and page.js after it.
 (() => {
   const DIR = "atlas/";
@@ -80,7 +81,7 @@
     const z = +m[1], x = +m[2], y = +m[3], q = new URLSearchParams(m[4] ?? "");
     const sp = q.get("atlas_species") || START.species, vw = q.get("atlas_view") || START.view;
     let ms = q.get("atlas_measure") || START.measure;
-    if (ms !== "numbers" && ms !== "weight") ms = START.measure;
+    if (!["numbers", "weight", "occurrence"].includes(ms)) ms = START.measure;
     const [C, T] = await Promise.all([cellsAt, taxon(sp)]);
     const f = C.fished[vw];
     if (!f) return new ArrayBuffer(0);
@@ -111,7 +112,7 @@
       const ai = A.get(ci), pn = P.get(ci), has = ai !== undefined;
       const c = has ? a.c[ai] : undefined;
       const noMean = has && c === null, absent = has && c === 0;
-      const v = noMean ? null : absent ? 0 : has && c > 0 ? Math.max(c, 1.0001e-4)
+      const v = noMean ? null : absent ? 0 : has && c > 0 ? (ms === "occurrence" ? OCC.v[a.k[ai]] : Math.max(c, 1.0001e-4))
         : pn !== undefined ? null : inv ? NOT_RECORDED : 0;
       const cpue = absent || (pn === undefined && !inv) ? 0 : has && c > 0 ? c : null;
       const nh = has && a.h[ai] !== null ? a.h[ai] : inv ? 0 : f.h[k];

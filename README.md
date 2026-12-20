@@ -42,16 +42,26 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
     hauls that did not catch it with them: counting its zeros while its catches
     could not count would pull the mean down. A survey that never caught the
     taxon keeps its hauls, since what was not caught weighs nothing.
+  - **Occurrence**, the probability of capture: each haul 1 where it caught the
+    taxon and 0 where it did not, by the same three steps, so the share of hauls
+    that caught it with each survey counting once. It takes the hauls the catch
+    maps average, and a record with no number counts as caught. It is a chance
+    per haul, so it depends on the gear and the length of the tow. Its classes
+    are its own (`OCC_BREAKS`: under 5%, 5-10%, 10-20%, then steps of 20%).
 - **`check_build.R`** redoes the three steps by hand, in memory, for a sample of
   fish, invertebrates (with their zeros as above) and pooled groups, cells and
-  views, in numbers and in weight, and requires the stored values to agree.
+  views, in numbers, in weight and as occurrence, and requires the stored
+  values to agree.
 - **`depth.R`** makes the 50, 100 and 200 m isobaths the atlas draws on every
   map from the GEBCO 2026 grid (GEBCO Compilation Group (2026) GEBCO 2026 Grid;
   public domain), read from a local subset (`OBUSATLAS_GEBCO` names another).
 - **`map.R`** draws them with ogis as a grid layer, as ogis's effort map draws
   its cells: DuckDB cuts each tile for the species and the view chosen alone,
-  in a few milliseconds. "Measure" picks numbers or weight per hour; by
-  weight the species list holds only the taxa with a mean by weight somewhere.
+  in a few milliseconds. "Measure" picks numbers or weight per hour, or the
+  probability of capture; by weight the species list holds only the taxa with
+  a mean by weight somewhere. Occurrence's tiles use the same seven colours for
+  its own classes, and its bubbles a fixed scale, the largest where every haul
+  caught it.
   The cells are drawn in one of two ways, chosen in "Cells as". Bubbles, the
   default, in ColorBrewer Set1 red, as obusdash draws them: on the species' own
   scale (the largest bubble at the 95th percentile of its cells over the whole
@@ -63,7 +73,9 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   area for each tenfold step, over four). The square root keeps a species far
   denser in one sea than another readable in both: cod, far more numerous per
   hour in the Baltic than in the North Sea, and less so by weight (its Baltic
-  cod are lighter). Or tiles, in the atlas's
+  cod are lighter). For the probability of capture, a share from 0 to 1, the
+  default is the value itself; a choice made in the list holds whatever the
+  measure. Or tiles, in the atlas's
   classes (a factor of ten apart, in numbers or in kg) in steps of magma, a
   palette of the map's own, on one fixed scale for every species. Either way, white where the cells were fished and the species not
   caught; pale blue where an invertebrate was not looked for; grey where it was
@@ -92,8 +104,11 @@ SP-ARSA). Only the spatial view: no depth or length distributions, no trends.
   http://127.0.0.1:8791 within seconds.
   A view is an address:
   `?atlas_species=Merluccius merluccius&atlas_view=Q3-Q4 · 2004-2025`, with
-  `atlas_measure=weight`, `cells=tiles`, `size=numbers` or `size=log`, `spill=0`
-  or `follow=1` where the choice is not the default.
+  `atlas_measure=weight` or `occurrence`, `cells=tiles`, `size=numbers`,
+  `sqrt` or `log`, `spill=0` or `follow=1` where the choice is not the default.
+  ogis rewrites the address before the page's script runs and drops the
+  page's own choices, so the script reads them from the address the page was
+  opened with and writes them back.
 
 ## The static page
 

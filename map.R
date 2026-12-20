@@ -24,7 +24,8 @@ STATIC <- isTRUE(get0("STATIC", ifnotfound = FALSE))
 SEASONS <- c("All year", names(meta$halves))
 PERIOD <- paste(meta$years, collapse = "-")
 START <- list(species = "Gadus morhua", view = paste("All year", PERIOD, sep = " \u00b7 "), measure = "numbers")
-MEASURES <- c(numbers = "numbers per hour", weight = "weight per hour (kg)")
+MEASURES <- c(numbers = "numbers per hour", weight = "weight per hour (kg)",
+              occurrence = "probability of capture")
 stopifnot(setequal(names(MEASURES), names(meta$measures)))
 
 # The colours: the atlas's classes, a factor of ten apart, in steps of magma,
@@ -53,6 +54,11 @@ atlas_palette <- list(
   colors = rep(unname(CLASS_COLOURS), DECADES * K), use = "grid"
 )
 NO_NUMBER <- "#999999"   # ogis's colour for a cell with no value
+# Occurrence's classes (build.R) drawn in the same seven steps, each at a value
+# in the middle of its step's band: the legend reads them as shares (page.js)
+OCC_CLASSES <- meta$occ_classes
+OCC_V <- 10^c(-2.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.5)
+stopifnot(length(OCC_CLASSES) == length(meta$classes), length(OCC_V) == length(OCC_CLASSES))
 
 # The species list, in sections: fish, then the fish rarely recorded, then the
 # fish recorded only to genus or higher, as submitted (never pooled with their
@@ -103,9 +109,11 @@ stopifnot(setequal(VIEWS, DBI::dbGetQuery(con, "SELECT DISTINCT view FROM fished
 # The bubbles' scale, each species and measure its own, as obusdash's: the
 # largest bubble at the 95th percentile of the species' cell means over the
 # whole year, so that the halves share it and one extreme cell does not shrink
-# the rest; a cell above it is drawn at full size, with a darker edge
+# the rest; a cell above it is drawn at full size, with a darker edge.
+# Occurrence's is fixed: the largest bubble where every haul caught it
 invisible(DBI::dbExecute(con, sprintf(
-  "CREATE TABLE tops AS SELECT latin, measure, quantile_cont(cpue, 0.95) AS top FROM atlas
+  "CREATE TABLE tops AS SELECT latin, measure,
+          CASE WHEN measure = 'occurrence' THEN 1.0 ELSE quantile_cont(cpue, 0.95) END AS top FROM atlas
    WHERE view = %s AND cpue > 0 GROUP BY latin, measure", DBI::dbQuoteString(con, VIEWS[1]))))
 TOPS <- DBI::dbGetQuery(con, "SELECT latin, measure, top FROM tops")
 # The taxa with a mean by weight somewhere: the species list when weight is chosen
@@ -132,6 +140,8 @@ FOUND <- DBI::dbGetQuery(con, sprintf(
 # number given, or caught only in hauls not averaged)
 W <- meta$cell[1] / 2
 H <- meta$cell[2] / 2
+OCC_V_SQL <- paste0("CASE a.class ", paste(sprintf("WHEN %s THEN %.10g", DBI::dbQuoteString(con, OCC_CLASSES), OCC_V),
+                                          collapse = " "), " END")
 tiles <- function(z, x, y, params) {
   sp <- params$atlas_species %||% START$species
   vw <- params$atlas_view %||% START$view
@@ -157,8 +167,8 @@ tiles <- function(z, x, y, params) {
              -- invertebrate was not looked for; none where it was caught with no mean
              CASE WHEN a.class = 'caught, not counted' THEN NULL
                   WHEN a.class = 'absent' THEN 0
-                  -- a weight under the lowest class's 0.0001 kg an hour drawn in it
-                  WHEN a.cpue > 0 THEN greatest(a.cpue, 1.0001e-4)
+                  -- a weight under the lowest class's 0.0001 kg an hour drawn in it; occurrence by its class
+                  WHEN a.cpue > 0 THEN %15$s
                   WHEN p.n_present IS NOT NULL THEN NULL
                   WHEN %12$s THEN %13$.10g
                   ELSE 0 END AS v,
@@ -176,7 +186,7 @@ tiles <- function(z, x, y, params) {
     FROM c",
     DBI::dbQuoteString(con, sp), DBI::dbQuoteString(con, vw), bd[1] - W, bd[3] + W, bd[2] - H, bd[4] + H, W, H,
     as.integer(z), as.integer(x), as.integer(y), if (inv) "true" else "false", NOT_RECORDED,
-    DBI::dbQuoteString(con, ms))
+    DBI::dbQuoteString(con, ms), if (ms == "occurrence") OCC_V_SQL else "greatest(a.cpue, 1.0001e-4)")
   t <- DBI::dbGetQuery(con, sql)$tile[[1]]
   # the centres of the cells that recorded the species (every haul), in the tile
   # that holds the centre only (a circle is drawn whole, across tiles): where it
@@ -206,8 +216,9 @@ built <- as.integer(as.numeric(Sys.time()))
 cells <- og_layer(
   "atlas", "grid", label = "Average catch per hour",
   info = paste(
-    "In numbers or in weight (kg), as chosen. As tiles, the atlas's classes, on a fixed scale; as bubbles,",
-    "on the species' own. White: fished, the species not caught.",
+    "In numbers or in weight (kg), as chosen, or as the probability of capture: the share of hauls that",
+    "caught it. As tiles, the atlas's classes, on a fixed scale; as bubbles, on the species' own (occurrence",
+    "on a fixed one, every haul the largest). White: fished, the species not caught.",
     "Pale blue: fished, but an invertebrate not looked for there (its survey, year, quarter and country never",
     "reported it). Grey: caught, with no mean, as it was reported with no number (or, by weight, not weighed)",
     "or caught only in hauls not averaged."),
@@ -296,6 +307,12 @@ texts <- list(
     "than nine in ten of those hauls is left out of that taxon's weight map, its hauls that did not catch",
     "it with them. Where only such surveys caught it, the cell is grey. The species list by weight holds",
     "the taxa with a mean by weight somewhere."),
+  about_4c = paste(
+    "Occurrence, the probability of capture: each haul counts 1 where it caught the taxon and 0 where it did",
+    "not, by the same three steps, so the share of hauls that caught it, each survey counting once. It takes",
+    "the hauls the catch maps average, and a record with no number counts as caught. It is a chance per",
+    "haul, so it depends on the gear and the length of the tow: it shows where a taxon is caught, not how",
+    "many there are. As tiles, classes of its own in the same colours; as bubbles, on a fixed scale."),
   about_5 = paste0(
     "Experimental. Built ", format(meta$built, "%Y-%m-%d"), " with obus ", meta$obus, " from ",
     meta$tables, ". Data: ICES DATRAS, ICES, Copenhagen. Depth lines: GEBCO Compilation Group (2026)",
@@ -347,6 +364,8 @@ m <- og_map(
       "const FOUND = ", jsonlite::toJSON(setNames(lapply(seq_len(nrow(FOUND)), function(i) unlist(FOUND[i, -1])),
                                                   FOUND$latin), digits = NA), ";\n",
       "const CELL = ", jsonlite::toJSON(meta$cell), ";\n",
+      "const CLASSES = ", jsonlite::toJSON(meta$classes), ";\n",
+      "const OCC = ", jsonlite::toJSON(list(classes = OCC_CLASSES, v = OCC_V), digits = NA), ";\n",
       "const FISHED_BY = ", jsonlite::toJSON(FISHED_BY, auto_unbox = TRUE), ";\n",
       # the static page's tiles, made in the browser by map.R's rules (export_static.R)
       if (STATIC) paste0(
@@ -359,6 +378,7 @@ m <- og_map(
       ".row:has(> #palette), .row:has(> #stretch), .row.range:has(#lo), .dual-vals, .row:has(> #fit), #novalue",
       "{ display: none; }",
       "#bubble-key { margin: 6px 0 2px; font-size: 12px; }",
+      "body.atlas-occ #lyr-atlas .legend .ends { display: none; }",
       ".fished-by { margin-top: 5px; padding-top: 4px; border-top: 1px solid #e0e0e0; font-size: 11px; color: #444; }",
       "#atlas-records { font-size: 12px; color: #444; margin: 2px 0 4px; }",
       "#atlas-records button { font-size: 12px; margin-left: 6px; }",

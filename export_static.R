@@ -53,10 +53,12 @@ json(list(
 ), file.path(ad, "cells.json"))
 
 # By taxon: the means by view and measure, the mean null where caught with no
-# mean ("caught, not counted", a mean of 0 or none)
+# mean ("caught, not counted", a mean of 0 or none); for occurrence, each
+# mean's class, as an index into OCC (map.R), so that its colour is the served
+# map's whatever the rounding of the mean
 means <- DBI::dbGetQuery(con, "
   SELECT a.latin, a.view, a.measure, c.i, CASE WHEN a.class = 'caught, not counted' THEN NULL ELSE a.cpue END AS c,
-         a.n_hauls AS h, a.n_units AS u
+         a.n_hauls AS h, a.n_units AS u, a.class AS k
   FROM atlas a JOIN cell_index c USING (cell_lon, cell_lat) ORDER BY latin, view, measure, i")
 stopifnot(all(is.na(means$c) | means$c >= 0))
 present <- DBI::dbGetQuery(con, "
@@ -80,6 +82,7 @@ for (k in seq_along(taxa$latin)) {
       if (is.null(a) || !any(a$view == v & a$measure == ms)) next
       av <- a[a$view == v & a$measure == ms, ]
       x[[ms]] <- list(i = av$i, c = av$c, h = av$h, u = av$u)
+      if (ms == "occurrence") x[[ms]]$k <- match(av$k, OCC_CLASSES) - 1L
     }
     if (length(x)) x else NULL
   })

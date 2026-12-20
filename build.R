@@ -40,6 +40,12 @@
 # down. A survey that never caught the taxon keeps its hauls: what was not
 # caught weighs nothing, weighed or not.
 #
+# And a third time as occurrence, the probability of capture: each haul 1 where
+# it caught the taxon and 0 where it did not, by the same three steps, so the
+# share of hauls that caught it with each survey counting once. It takes the
+# hauls the catch maps average (a valid haul with no rate, of which there is
+# about one, left out as there), and a record with no number counts as caught.
+#
 # Run from this folder:  Rscript build.R
 # Writes data/atlas.parquet, data/presence.parquet, data/fished.parquet,
 # data/species.parquet and data/meta.rds.
@@ -97,8 +103,12 @@ stopifnot(length(HALVES) == 2, setequal(unlist(HALVES), 1:4))
 # that caught a taxon that must carry its weight for the submission to enter
 # that taxon's weight map (per taxon, the catches weighed are all or none in
 # most submissions)
-MEASURES <- c(numbers = "n_totalnumber_hour", weight = "w_hour")
+MEASURES <- c(numbers = "n_totalnumber_hour", weight = "w_hour", occurrence = "present")
 WEIGHED <- 0.9
+# Occurrence's classes, the share of hauls that caught the taxon: finer where
+# most cells are, at the low end
+OCC_BREAKS <- c(0, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, Inf)
+OCC_CLASSES <- c("under 5%", "5-10%", "10-20%", "20-40%", "40-60%", "60-80%", "80-100%")
 # The atlas's groups of species hard to tell apart (Heessen et al. 2015, Table
 # 5.1), each offered pooled beside its species: the species the table lists, the
 # records of their genus, and of the family where the atlas's account is the
@@ -268,8 +278,13 @@ say("presence: %d rows", nrow(presence))
 hh_avg <- hh |> filter(averaged)
 
 atlas_chunk <- function(sp, invertebrates = FALSE, measure = "numbers") {
-  catch <- dr_add_catch(hh_avg, sp) |>
-    mutate(rate = !!rlang::sym(MEASURES[[measure]]))
+  catch <- dr_add_catch(hh_avg, sp)
+  # occurrence: caught or not, in the hauls with a rate
+  catch <- if (measure == "occurrence") {
+    mutate(catch, rate = if_else(rate_ok, if_else(present, 1, 0), NA_real_))
+  } else {
+    mutate(catch, rate = !!rlang::sym(MEASURES[[measure]]))
+  }
   # by weight, in kg, and without the submissions that caught a taxon unweighed
   if (measure == "weight") {
     catch <- catch |>
@@ -288,9 +303,17 @@ atlas_chunk <- function(sp, invertebrates = FALSE, measure = "numbers") {
 # has no rate (obus's rules, kept through the sum). By weight, a submission that
 # caught any member unweighed leaves the group's map.
 pooled_catch <- function(name, aphia, measure = "numbers") {
+  catch <- dr_add_catch(hh_avg, aphia)
+  # occurrence: any member caught, in the hauls with a rate
+  if (measure == "occurrence") {
+    return(catch |>
+      group_by(.id, Survey, Year, Quarter, Country, season, unit, cell_lon, cell_lat, rate_ok) |>
+      summarise(n_caught = sum(as.integer(present), na.rm = TRUE), .groups = "drop") |>
+      mutate(latin = !!name, present = n_caught > 0,
+             rate = if_else(rate_ok, if_else(present, 1, 0), NA_real_)))
+  }
   col <- rlang::sym(MEASURES[[measure]])
   k <- if (measure == "weight") 1000 else 1
-  catch <- dr_add_catch(hh_avg, aphia)
   if (measure == "weight") {
     catch <- anti_join(catch, unweighed |> filter(Valid_Aphia %in% !!aphia) |> distinct(Survey, Year, Quarter, Country),
                        by = SUBMISSION)
@@ -395,18 +418,20 @@ cells <- bind_rows(lapply(res, `[[`, "cells"))
 # kept, as one where it was looked for. In weight (kg) the same classes, a
 # factor of ten apart; only zero is absent, anything above it at least the
 # lowest class (a few grams over many hours is still a catch). "caught, not
-# counted" is, by weight, caught and not weighed.
+# counted" is, by weight, caught and not weighed. Occurrence has classes of
+# its own, and only zero is absent.
 inv_latin <- taxa$latin[taxa$group == "invertebrate"]
 atlas <- cells |>
-  mutate(low = if_else(measure == "weight", 0, BREAKS[1]),
+  mutate(low = if_else(measure == "numbers", BREAKS[1], 0),
          class = case_when(n_uncounted > 0 & (is.na(cpue) | cpue == 0) ~ "caught, not counted",
                            is.na(cpue) ~ NA_character_,
                            (cpue < low | cpue == 0) & latin %in% inv_latin ~ "absent",
                            cpue < low | cpue == 0 ~ NA_character_,
+                           measure == "occurrence" ~ as.character(cut(cpue, OCC_BREAKS, labels = OCC_CLASSES, right = FALSE)),
                            cpue < BREAKS[1] ~ CLASSES[1],
                            .default = as.character(cut(cpue, c(BREAKS), labels = CLASSES, right = FALSE)))) |>
   filter(!is.na(class)) |>
-  mutate(class = factor(class, levels = c("absent", CLASSES, "caught, not counted"))) |>
+  mutate(class = factor(class, levels = c("absent", CLASSES, OCC_CLASSES, "caught, not counted"))) |>
   select(latin, measure, season, period, cell_lon, cell_lat, cpue, class, n_hauls, n_units)
 
 arrow::write_parquet(atlas, file.path(out, "atlas.parquet"))
@@ -420,7 +445,7 @@ saveRDS(list(
   tables = obus:::DR_WEB,
   surveys = SURVEYS, valid = VALID, short = SHORT, cell = CELL, unit = UNIT, years = YEARS, halves = HALVES,
   breaks = BREAKS, classes = CLASSES, fish = FISH, invertebrate_chordates = INVERTEBRATE_CHORDATES,
-  measures = MEASURES, weighed = WEIGHED,
+  measures = MEASURES, weighed = WEIGHED, occ_breaks = OCC_BREAKS, occ_classes = OCC_CLASSES,
   pooled = POOLED
 ), file.path(out, "meta.rds"))
 say("done: %d atlas cells, %d presence cells, in %.1f min", nrow(atlas), nrow(presence),
