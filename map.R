@@ -122,7 +122,7 @@ FISHED_BY <- lapply(split(FISHED_BY, paste(FISHED_BY$season, FISHED_BY$period, s
                     function(d) as.list(setNames(d$fished_by, paste0(d$cell_lon, ",", d$cell_lat))))
 stopifnot(setequal(names(FISHED_BY), VIEWS))
 # Where each taxon was recorded over the whole year (every haul): its number of
-# cells and their extent, for the page's "zoom to its records" and its rings
+# cells and their extent, for the page's "zoom to its records"
 FOUND <- DBI::dbGetQuery(con, sprintf(
   "SELECT latin, count(*) AS n, min(cell_lon) AS lon0, min(cell_lat) AS lat0, max(cell_lon) AS lon1,
           max(cell_lat) AS lat1 FROM presence WHERE view = %s GROUP BY latin", DBI::dbQuoteString(con, VIEWS[1])))
@@ -179,8 +179,8 @@ tiles <- function(z, x, y, params) {
     DBI::dbQuoteString(con, ms))
   t <- DBI::dbGetQuery(con, sql)$tile[[1]]
   # the centres of the cells that recorded the species (every haul), in the tile
-  # that holds the centre only (a circle is drawn whole, across tiles): the
-  # page's rings, and, where it has a mean, its bubble, by its share of the
+  # that holds the centre only (a circle is drawn whole, across tiles): where it
+  # has a mean, the page's bubble, by its share of the
   # species' scale (q, up to 1), from which the page sizes it on the scale chosen
   sql2 <- sprintf("
     SELECT ST_AsMVT({'geometry': ST_AsMVTGeom(ST_Point(radians(p.cell_lon) * 6378137,

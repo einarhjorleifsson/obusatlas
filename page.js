@@ -87,7 +87,9 @@ if (sel) {
 // largest a quarter of its area, over four steps), are the alternatives. The largest bubble's diameter is 0.78 of a cell's
 // width, a cell's height at 50°N, on one scale for the whole map (fitted to
 // each cell's own height it would shrink the southern bubbles, where Mercator
-// draws the cells flatter); "spills over", the default, makes it 1.7 times that. Under the
+// draws the cells flatter); "spills over", the default, makes it 1.7 times that.
+// No bubble is drawn smaller than MIN_R pixels, so that a taxon of one record
+// shows at any zoom. Under the
 // bubbles the cells keep their states: pale under a bubble, white where the
 // species was not caught, pale blue where an invertebrate was not looked for,
 // grey where it was caught with no mean. The bubbles are drawn over the land
@@ -96,6 +98,7 @@ if (sel) {
   const map = og.map;
   const INK = "#e41a1c", RING = "#a50f15";   // ColorBrewer Set1 red; a thin darker red edge above the scale
   const R0 = 0.5 / 360 * 512 / 2 * 0.78;   // the largest bubble's radius at zoom 0, in pixels
+  const MIN_R = 3;                          // the smallest bubble's radius, in pixels
   const UNDER = ["case", ["!", ["has", "v"]], "#999999",
                          ["==", ["get", "v"], 0], "#ffffff",
                          ["<", ["get", "v"], 1e-4], "#c6dbef",
@@ -149,9 +152,12 @@ if (sel) {
   (swatches ?? bar)?.after(key);
 
   const fmt = v => v >= 100 ? Math.round(v).toLocaleString("en") : String(+v.toPrecision(2));
+  // the zoom may feed only a top-level interpolate, so the floor is put in each
+  // whole zoom's stop: doubling from one to the next, as two stops would
   const radius = () => {
-    const f = R0 * (spill ? 1.7 : 1), r = ["sqrt", SCALES[size].expr(["get", "q"])];
-    return ["interpolate", ["exponential", 2], ["zoom"], 0, ["*", r, f], 24, ["*", r, f * 2 ** 24]];
+    const f = R0 * (spill ? 1.7 : 1), r = ["sqrt", SCALES[size].expr(["get", "q"])], stops = [];
+    for (let z = 0; z <= 24; z++) stops.push(z, ["max", MIN_R, ["*", r, f * 2 ** z]]);
+    return ["interpolate", ["exponential", 2], ["zoom"], ...stops];
   };
   const drawKey = () => {
     const sp = document.getElementById("atlas_species").value, top = TOPS[measure()]?.[sp];
@@ -162,11 +168,11 @@ if (sel) {
     if (!top) { key.innerHTML = `<div class="bk-note">No mean ${measure() === "weight" ? "by weight " : ""}anywhere: no bubbles.</div>` + states; return; }
     const r = R0 * (spill ? 1.7 : 1) * 2 ** map.getZoom();
     const S = SCALES[size], last = S.keys.length - 1;
-    const vals = S.keys.map(k => k * top), rs = S.keys.map(k => Math.min(28, r * Math.sqrt(S.area(k))));
+    const vals = S.keys.map(k => k * top), rs = S.keys.map(k => Math.min(28, Math.max(MIN_R, r * Math.sqrt(S.area(k)))));
     const h = 2 * Math.max(rs[last], 4) + 2;
     let x = 4, svg = "";
     vals.forEach((v, i) => {
-      const ri = Math.max(rs[i], 0.5);
+      const ri = rs[i];
       svg += `<circle cx="${x + ri}" cy="${h / 2}" r="${ri}" fill="${INK}" fill-opacity="0.85" stroke="${i === last ? RING : "#fff"}" stroke-width="${i === last ? 1 : 0.5}"/>` +
              `<text x="${x + 2 * ri + 3}" y="${h / 2 + 4}" font-size="11">${i === last ? "≥ " : ""}${fmt(v)}</text>`;
       x += 2 * ri + 10 + 6.2 * (fmt(v).length + (i === last ? 2 : 0));
@@ -178,11 +184,9 @@ if (sel) {
   };
 
   // Where the taxon was recorded: its number of cells over the whole year,
-  // every haul, and a button to zoom to them; a taxon of FEW cells or fewer is
-  // ringed on the map. The map moves to a taxon's records only when asked: the
-  // button, or "Follow the species" ticked (off unless the address has follow=1),
-  // which fits the map to each taxon chosen.
-  const FEW = 25;
+  // every haul, and a button to zoom to them. The map moves to a taxon's
+  // records only when asked: the button, or "Follow the species" ticked (off
+  // unless the address has follow=1), which fits the map to each taxon chosen.
   const foundRow = document.createElement("div");
   foundRow.id = "atlas-records";
   document.getElementById("atlas_species").parentElement.after(foundRow);
@@ -205,10 +209,10 @@ if (sel) {
     if (follow) zoomToRecords();
     writeAddress();
   });
-  const showFound = (found, ringed) => {
+  const showFound = found => {
     if (!found) { foundRow.replaceChildren("No record in these years. ", followLabel); return; }
     const n = found[0];
-    foundRow.textContent = `Recorded in ${n} cell${n === 1 ? "" : "s"}${ringed ? ", ringed in blue" : ""}. `;
+    foundRow.textContent = `Recorded in ${n} cell${n === 1 ? "" : "s"}. `;
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = "Zoom to them";
@@ -229,21 +233,12 @@ if (sel) {
                             "circle-stroke-color": ["case", ["==", ["get", "over"], 1], RING, "#ffffff"],
                             "circle-stroke-width": ["case", ["==", ["get", "over"], 1], 1, 0.5] } },
                  map.getLayer("shore-line") ? "shore-line" : undefined);
-    // a ring of fixed size round each cell that recorded a taxon of few cells,
-    // over everything, so that a single record shows at any zoom
-    map.addLayer({ id: "atlas-found", type: "circle", source: "atlas", "source-layer": "centres",
-                   layout: { visibility: "none" },
-                   paint: { "circle-radius": 7, "circle-opacity": 0, "circle-stroke-color": "#377eb8",
-                            "circle-stroke-width": 2 } });
   };
   const apply = () => {
     addLayers();
     const on = style === "bubbles" && document.getElementById("atlas")?.checked !== false;
     const op = +(document.getElementById("opacity")?.value ?? 85) / 100;
-    const found = FOUND[document.getElementById("atlas_species").value];
-    const ringed = !!found && found[0] <= FEW && document.getElementById("atlas")?.checked !== false;
-    if (map.getLayer("atlas-found")) map.setLayoutProperty("atlas-found", "visibility", ringed ? "visible" : "none");
-    showFound(found, ringed);
+    showFound(FOUND[document.getElementById("atlas_species").value]);
     if (map.getLayer("atlas-bubbles")) {
       map.setLayoutProperty("atlas-under", "visibility", on ? "visible" : "none");
       map.setLayoutProperty("atlas-bubbles", "visibility", on ? "visible" : "none");
