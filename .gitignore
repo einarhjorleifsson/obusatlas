@@ -1,0 +1,7 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+# Built by build.R and depth.R (about two minutes), not kept
+data/
